@@ -24,6 +24,21 @@ writes and live AI through its own serverless functions.
 | gatsby-plugin-image / sharp | 3.x / 5.x | Optimised images |
 | lucide-react | 1.x | Icon set |
 
+### Security overrides
+
+Gatsby 5 pins vulnerable versions of several transitive dependencies and has no
+newer release that drops them. `overrides` in `package.json` forces patched
+versions instead. Each one was checked against a full `gatsby build` (identical
+page data) and `gatsby develop`.
+
+Left alone on purpose, because their only fixed versions are ESM-only and
+Gatsby `require()`s them: `decode-uri-component` and `file-type`. Also left
+alone: `@parcel/reporter-dev-server`, since overriding it would split Gatsby's
+Parcel versions. Ignore `npm audit fix --force`: it "fixes" Gatsby by
+downgrading `gatsby-source-graphql` to 2.x.
+
+When Gatsby is updated, try deleting each override and re-run `npm audit`.
+
 ---
 
 ## Project layout
