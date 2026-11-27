@@ -1,0 +1,5 @@
+# Shell scripts must keep LF line endings on every checkout. Git for Windows
+# ships core.autocrlf=true, which otherwise rewrites them to CRLF, and bash
+# then fails on the stray carriage returns.
+*.sh text eol=lf
+.githooks/* text eol=lf

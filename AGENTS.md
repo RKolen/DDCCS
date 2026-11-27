@@ -780,6 +780,10 @@ python3 -m src.validation.css_palette
 python3 -m src.validation.dependency_declarations
 ./check.sh --fast   # gates only, skip the test suite
 
+# Native Windows (no WSL): PowerShell counterparts, same steps and .env
+.\start.ps1 -NoCli
+.\check.ps1 --fast
+
 # Validate all game data
 python3 -m src.validation.validate_all
 ```

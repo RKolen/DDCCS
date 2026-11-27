@@ -25,6 +25,35 @@ Install Python deps once:
 pip install -r requirements.txt
 ```
 
+### Windows without WSL
+
+The stack also runs on native Windows, with DDEV on Docker Desktop. Use the
+PowerShell counterparts of the shell scripts; they read the same `.env` and
+run the same steps:
+
+| Linux / WSL | Windows |
+| --- | --- |
+| `./start.sh [--no-cli]` | `.\start.ps1 [-NoCli]` |
+| `./check.sh [--fast]` | `.\check.ps1 [--fast]` |
+
+If scripts are blocked, run them as
+`powershell -ExecutionPolicy Bypass -File .\start.ps1`.
+
+- Make the venv with Windows Python 3.12:
+  `py -3.12 -m venv .venv`, then
+  `.venv\Scripts\pip install -r requirements.txt -r requirements-dev.txt`.
+- `rembg` pulls in `onnxruntime`, which crashes on import with an old Visual
+  C++ runtime. Install the current Visual C++ 2015-2022 Redistributable.
+- `start.ps1` launches Gatsby directly, because the `develop` npm script sets
+  an env var POSIX-style that `cmd.exe` cannot run. To use `npm run develop`
+  by hand, point npm at Git Bash once:
+  `npm config set script-shell "C:\Program Files\Git\bin\bash.exe"`.
+- `start.ps1` only stops a process on a service port when its command line
+  shows it is that service; anything else is reported and left running. The
+  queue processor is never started twice.
+- `.gitattributes` keeps shell scripts and the commit hook on LF. Git for
+  Windows otherwise checks them out as CRLF, and bash and the hook fail.
+
 ### Optional, per feature
 
 | Tool | Enables | Without it |
