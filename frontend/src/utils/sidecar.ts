@@ -12,3 +12,15 @@ export function sidecarBaseUrl(): string | null {
   if (!host || !port) return null;
   return `http://${host}:${port}`;
 }
+
+/**
+ * JSON request headers for a sidecar call, plus X-Sidecar-Secret when
+ * SIDECAR_SECRET is set. Server-side only: the secret must never reach the
+ * browser, so never expose it under a GATSBY_ name.
+ */
+export function sidecarHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const secret = process.env.SIDECAR_SECRET;
+  if (secret) headers['X-Sidecar-Secret'] = secret;
+  return headers;
+}

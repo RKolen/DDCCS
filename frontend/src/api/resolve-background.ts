@@ -1,5 +1,5 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { sidecarBaseUrl } from '../utils/sidecar';
+import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 
 /**
  * Resolve a background's granted data (ability options, feat, skills, tools,
@@ -52,7 +52,7 @@ export default async function handler(
   try {
     sidecarRes = await fetch(`${base}/character/resolve-background`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body:    JSON.stringify({ name }),
     });
   } catch (err) {

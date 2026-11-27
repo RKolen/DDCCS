@@ -1,5 +1,5 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { sidecarBaseUrl } from '../utils/sidecar';
+import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 import { sidecarFetch } from '../utils/sidecarFetch';
 
 /**
@@ -42,7 +42,7 @@ export default async function handler(
   try {
     sidecarRes = await sidecarFetch(`${sidecarUrl}/character/describe-image`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body:    JSON.stringify({ image_url: body.imageUrl, profile: body.profile ?? {} }),
     });
   } catch (err) {

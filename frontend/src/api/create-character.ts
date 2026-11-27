@@ -1,5 +1,5 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { sidecarBaseUrl } from '../utils/sidecar';
+import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 
 /**
  * Create a source character and attach a campaign clone.
@@ -144,7 +144,7 @@ async function describeEquipment(
   try {
     const describeRes = await fetch(`${sidecarUrl}/character/equipment/describe`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body:    JSON.stringify({ names }),
     });
     if (!describeRes.ok) return {};
@@ -187,7 +187,7 @@ export default async function handler(
   try {
     builtRes = await fetch(`${sidecarUrl}/character/build-from-template`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body: JSON.stringify({
         name:           body.name.trim(),
         class_name:     body.className.trim(),

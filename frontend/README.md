@@ -646,7 +646,10 @@ Two files load, root first:
    loads it and bridges some values to the browser. Server-side / function use:
    `DRUPAL_BASE_URL`, `DRUPAL_GRAPHQL_TOKEN`, `AI_CREATIVE_BASE_URL`,
    `AI_CREATIVE_MODEL`, `OLLAMA_API_KEY`, `SIDECAR_HOST`, `SIDECAR_PORT`,
-   `RAG_WIKI_BASE_URL`, `RAG_RULES_BASE_URL`.
+   `SIDECAR_SECRET`, `RAG_WIKI_BASE_URL`, `RAG_RULES_BASE_URL`. Every sidecar
+   call builds its headers with `sidecarHeaders()` (`src/utils/sidecar.ts`),
+   which adds `X-Sidecar-Secret`; never expose the secret under a `GATSBY_`
+   name.
 2. **`.env.development`** (this folder, gitignored — copy from `.env.example`):
    `SITE_URL`, `SITE_TITLE`, `GATSBY_DRUPAL_BASE_URL`, `GATSBY_AI_MODEL`,
    `GATSBY_AI_MODELS`, `GATSBY_AI_BASE_URL`, `GATSBY_AI_TEMPERATURE`,
@@ -662,7 +665,7 @@ functions. `gatsby-config.ts` bridges `AI_CREATIVE_*` and `RAG_*` from the root
 ## Commands
 
 ```bash
-npm run develop      # dev server
+npm run develop      # dev server, localhost only
 npm run type-check   # tsc --noEmit
 npm run build        # production build
 npm run serve        # preview production build

@@ -383,6 +383,12 @@ Field names in GraphQL are **camelCase without the `field_` prefix**
 template queries read content under the `drupal` field. See
 [frontend/README.md](../frontend/README.md).
 
+`/graphql` requires the bearer token (`DRUPAL_GRAPHQL_TOKEN`).
+`ddccs_gatsby_auth` signs it in as `gatsby_user`, whose authenticated role
+holds "execute graphql_compose_server arbitrary graphql requests". Anonymous
+does not, so a request without the token gets 401. Gatsby, the `/api`
+functions and the Python engine all send the token.
+
 ### Writes — user edits via Gatsby serverless functions
 
 Per-action user writes go through custom GraphQL mutations called from

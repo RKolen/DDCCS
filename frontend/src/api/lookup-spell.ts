@@ -1,5 +1,5 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { sidecarBaseUrl } from '../utils/sidecar';
+import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 
 /**
  * Resolve a spell's stat block from the Python sidecar (rules wiki).
@@ -39,7 +39,7 @@ export default async function handler(
   try {
     sidecarRes = await fetch(`${base}/spells/lookup`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body: JSON.stringify({ name }),
     });
   } catch (err) {

@@ -71,7 +71,13 @@ rules wiki at `RAG_RULES_BASE_URL`.
 
 If `SIDECAR_SECRET` is set, every request except `/health` must send a matching
 `X-Sidecar-Secret` header. When `SIDECAR_SECRET` is unset, all requests are
-allowed (local dev default).
+allowed.
+
+Always set it. The sidecar binds every interface (`SIDECAR_BIND_HOST`) so the
+DDEV container can reach it, so an unset secret leaves it open to the whole
+network. Put the same value in the root `.env` and in the DDEV web container
+environment. Both clients send it: Drupal's `SidecarClient` and every Gatsby
+`/api` function, via `sidecarHeaders()` in `frontend/src/utils/sidecar.ts`.
 
 ### Model profile API keys
 

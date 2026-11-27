@@ -1,5 +1,5 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { sidecarBaseUrl } from '../utils/sidecar';
+import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 
 /**
  * Multi-voice TTS segmentation proxy.
@@ -79,7 +79,7 @@ export default async function handler(
   try {
     segRes = await fetch(`${sidecarUrl}/tts/segment`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body:    JSON.stringify({
         text:              body.text.trim(),
         character_voices:  characterVoices,

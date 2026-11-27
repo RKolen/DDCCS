@@ -1,5 +1,5 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { sidecarBaseUrl } from '../utils/sidecar';
+import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 
 /**
  * Text-to-speech proxy.
@@ -41,7 +41,7 @@ export default async function handler(
   try {
     ttsRes = await fetch(`${sidecarUrl}/tts/speak`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body:    JSON.stringify({
         text:     body.text.trim(),
         voice_id: body.voiceId ?? '',

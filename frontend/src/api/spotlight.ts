@@ -1,5 +1,5 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { sidecarBaseUrl } from '../utils/sidecar';
+import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 
 interface SpotlightRequestBody {
   campaignName: string;
@@ -50,7 +50,7 @@ export default async function handler(
   try {
     sidecarRes = await fetch(`${sidecarUrl}/spotlight`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body: JSON.stringify({
         campaign_name:   body.campaignName,
         character_names: body.characterNames ?? [],

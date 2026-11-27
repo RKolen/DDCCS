@@ -1,5 +1,5 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { sidecarBaseUrl } from '../utils/sidecar';
+import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 
 /**
  * Draw the staging as a skeleton, before any render is paid for.
@@ -52,7 +52,7 @@ export default async function handler(
   try {
     sidecarRes = await fetch(`${base}/story/stage`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body: JSON.stringify({
         people:     body.people,
         placements: body.placements ?? [],

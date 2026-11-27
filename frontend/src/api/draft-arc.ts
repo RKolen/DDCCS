@@ -1,5 +1,5 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { sidecarBaseUrl } from '../utils/sidecar';
+import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 import { sidecarFetch } from '../utils/sidecarFetch';
 
 /**
@@ -50,7 +50,7 @@ export default async function handler(
   try {
     sidecarRes = await sidecarFetch(`${sidecarUrl}/arc-draft/propose`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body: JSON.stringify({
         campaign_name: body.campaignName ?? '',
         recaps: body.recaps.map(r => ({

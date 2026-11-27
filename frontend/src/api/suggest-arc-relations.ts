@@ -1,5 +1,5 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { sidecarBaseUrl } from '../utils/sidecar';
+import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 import { sidecarFetch } from '../utils/sidecarFetch';
 
 /**
@@ -57,7 +57,7 @@ export default async function handler(
   try {
     sidecarRes = await sidecarFetch(`${sidecarUrl}/relations/suggest`, {
       method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders(),
       body: JSON.stringify({
         subject: body.subject,
         others:  body.others,
