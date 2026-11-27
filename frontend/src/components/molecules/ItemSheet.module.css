@@ -100,7 +100,13 @@
   padding: 28px 44px 30px;
 }
 
-/* Column placeholders — the grid positions them automatically. */
+/* Grid items default to min-width: auto, so long lore would widen the column
+   past its track. */
+.colLore,
+.colMechanics,
+.colProvenance {
+  min-width: 0;
+}
 
 .sectionTitle {
   display: flex;
