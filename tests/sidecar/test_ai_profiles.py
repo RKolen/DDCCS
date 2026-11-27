@@ -59,3 +59,42 @@ def test_build_profile_client_falls_back_to_global_key() -> None:
         client = build_profile_client("fast")
     assert client is not None
     assert client.api_key == "global-key"
+
+
+_FAST_PROFILE = {
+    "AI_FAST_BASE_URL": "http://test-host/v1",
+    "AI_FAST_MODEL": "test-fast-model",
+    "ARC_AI_TIMEOUT": "1234",
+}
+
+
+def test_build_profile_client_long_running_uses_arc_timeout() -> None:
+    """Queued jobs get ARC_AI_TIMEOUT, since local inference takes minutes."""
+    with patch.dict("os.environ", _FAST_PROFILE):
+        client = build_profile_client("fast")
+    assert client is not None
+    assert client.timeout == 1234.0
+
+
+def test_build_profile_client_short_call_keeps_client_default() -> None:
+    """A call a request waits on keeps AIClient's default, not the job timeout."""
+    with patch.dict("os.environ", _FAST_PROFILE):
+        client = build_profile_client("fast", long_running=False)
+    assert client is not None
+    assert client.timeout != 1234.0
+
+
+def run_all_tests() -> None:
+    """Run all AI profile tests."""
+    test_resolve_profile_api_key_profile_key_wins()
+    test_resolve_profile_api_key_global_beats_ollama_placeholder()
+    test_resolve_profile_api_key_ollama_is_last_resort()
+    test_build_profile_client_uses_profile_env_key()
+    test_build_profile_client_falls_back_to_global_key()
+    test_build_profile_client_long_running_uses_arc_timeout()
+    test_build_profile_client_short_call_keeps_client_default()
+    print("\n[PASS] All AI profile tests passed.")
+
+
+if __name__ == "__main__":
+    run_all_tests()

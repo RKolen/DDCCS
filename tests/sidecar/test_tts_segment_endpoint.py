@@ -2,16 +2,18 @@
 
 from typing import Any, Dict, Optional
 
-from fastapi.testclient import TestClient
-
-from tests.test_helpers import setup_test_environment, import_module
+from tests.test_helpers import (
+    import_module,
+    setup_test_environment,
+    sidecar_test_client,
+)
 
 setup_test_environment()
 
 _app_mod = import_module("src.sidecar.app")
 app = _app_mod.app
 
-_HTTP = TestClient(app)
+_HTTP = sidecar_test_client(app)
 _ENDPOINT = "/tts/segment"
 
 _STORY = (
@@ -145,3 +147,17 @@ def test_segment_fuzzy_name_match() -> None:
     assert frodo[0]["speed"] == 0.9
     assert frodo[0]["pitch"] == 1.5
     print("  [OK] fuzzy match applied speed/pitch")
+
+
+def run_all_tests() -> None:
+    """Run all TTS segment endpoint tests."""
+    test_segment_empty_text_returns_400()
+    test_segment_assigns_narrator_and_character_voices()
+    test_segment_nickname_resolves_voice()
+    test_segment_applies_speed_and_pitch()
+    test_segment_fuzzy_name_match()
+    print("\n[PASS] All TTS segment endpoint tests passed.")
+
+
+if __name__ == "__main__":
+    run_all_tests()

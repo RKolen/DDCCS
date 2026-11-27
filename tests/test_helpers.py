@@ -6,12 +6,15 @@ this before any project module.
 
 import importlib
 import json
+import os
 import sys
 import types
 import unittest.mock
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from unittest.mock import patch as mock_patch
+
+from fastapi.testclient import TestClient
 
 from src.npcs.npc_auto_detection import DEFAULT_NPC_AI_CONFIG
 from src.spells.spell_registry import (
@@ -957,3 +960,24 @@ def run_test_functions(tests: list, cleanup: Optional[Callable[..., Any]] = None
     print(f"\n{num_passed} passed, {num_failed} failed")
     if cleanup is not None:
         cleanup()
+
+
+SIDECAR_TEST_SECRET = "test-sidecar-secret"
+
+
+def sidecar_test_client(app: Any) -> TestClient:
+    """Return a TestClient that passes the sidecar's X-Sidecar-Secret check.
+
+    The sidecar compares the header against SIDECAR_SECRET on every request.
+    Without pinning it here, endpoint tests pass on a machine whose .env has no
+    secret and fail with 401 on one that sets it. The secret is pinned for the
+    whole test process; each test file runs in a process of its own.
+
+    Args:
+        app: The FastAPI application under test.
+
+    Returns:
+        A TestClient that sends the matching secret header by default.
+    """
+    os.environ["SIDECAR_SECRET"] = SIDECAR_TEST_SECRET
+    return TestClient(app, headers={"X-Sidecar-Secret": SIDECAR_TEST_SECRET})

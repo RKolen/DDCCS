@@ -7,9 +7,11 @@ checkpoint.
 import base64
 from unittest.mock import MagicMock, patch
 
-from fastapi.testclient import TestClient
-
-from tests.test_helpers import setup_test_environment, import_module
+from tests.test_helpers import (
+    import_module,
+    setup_test_environment,
+    sidecar_test_client,
+)
 
 setup_test_environment()
 
@@ -19,7 +21,7 @@ SceneRenderResult = import_module(
 
 _app_mod = import_module("src.sidecar.app")
 app = _app_mod.app
-_HTTP = TestClient(app)
+_HTTP = sidecar_test_client(app)
 
 _CHECKPOINT = "test-checkpoint"
 

@@ -87,6 +87,16 @@ set: the profile's own `AI_CREATIVE_API_KEY` / `AI_FAST_API_KEY`, then
 so it comes last and never replaces a real hosted key. Separate profile keys let
 the creative and fast profiles use different hosted providers.
 
+Every AI call in the sidecar goes through a profile, including the search
+query parser (`/search/parse-query`, fast profile). A profile with no base URL
+or model gives no client at all, and the caller degrades: the parser returns
+the query unchanged. Nothing falls back to the OpenAI SDK's default endpoint,
+so an unset `OPENAI_BASE_URL` can never send a query to the hosted API.
+
+Queued jobs (arcs, relations, story images) get `ARC_AI_TIMEOUT`, because local
+inference takes minutes. The parser answers a waiting request, so it keeps the
+client's default timeout instead.
+
 ---
 
 ## Consumers

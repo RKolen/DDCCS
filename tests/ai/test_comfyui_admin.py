@@ -5,6 +5,7 @@ assert what the module decides, not what a restart does.
 """
 
 import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from tests.test_helpers import setup_test_environment, import_module
@@ -75,7 +76,8 @@ def test_successful_restart_reports_true() -> None:
         assert admin.restart_comfyui(_config()) is True
     command = run.call_args.args[0]
     assert command[0] == "bash"
-    assert command[1].endswith("scripts/restart-comfyui.sh")
+    # as_posix: the path is built with the OS separator, a backslash on Windows.
+    assert Path(command[1]).as_posix().endswith("scripts/restart-comfyui.sh")
     print("  [OK] Script run, True returned")
 
 
