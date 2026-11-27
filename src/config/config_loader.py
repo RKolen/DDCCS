@@ -274,6 +274,22 @@ def _apply_env_model_profiles(
         )
 
 
+def get_profile_api_key(profile_name: str) -> str:
+    """Return a model profile's own API key from AI_<PROFILE>_API_KEY.
+
+    Read from the environment on demand so a key never lands in config.json.
+
+    Args:
+        profile_name: Profile name, e.g. "creative" or "fast".
+
+    Returns:
+        The key, or an empty string when the profile has none.
+    """
+    if not profile_name:
+        return ""
+    return os.getenv(f"AI_{profile_name.upper()}_API_KEY", "")
+
+
 def _apply_env_drupal_overrides(config: DnDConfig, get_env: Any) -> None:
     """Apply Drupal integration overrides from environment variables.
 

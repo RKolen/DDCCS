@@ -4,7 +4,24 @@ import os
 from typing import Optional
 
 from src.ai.ai_client import AIClient
-from src.config.config_loader import load_config
+from src.config.config_loader import get_profile_api_key, load_config
+
+
+def resolve_profile_api_key(profile_key: str, global_key: str) -> str:
+    """Pick the API key for a profile call.
+
+    Real keys come first. OLLAMA_API_KEY is only a placeholder that local
+    Ollama ignores, so it is the last resort: sent to a hosted provider it
+    would replace a real key and every call would fail with 401.
+
+    Args:
+        profile_key: The profile's own key (AI_CREATIVE_API_KEY / AI_FAST_API_KEY).
+        global_key: The global key (OPENAI_API_KEY).
+
+    Returns:
+        The first non-empty key, or an empty string.
+    """
+    return profile_key or global_key or os.getenv("OLLAMA_API_KEY", "")
 
 
 def build_profile_client(profile_name: str) -> Optional[AIClient]:
@@ -26,7 +43,7 @@ def build_profile_client(profile_name: str) -> Optional[AIClient]:
     # Local inference takes minutes per call; the default 30s timeout would
     # abort every arc call. ARC_AI_TIMEOUT tunes it.
     return AIClient(
-        api_key=os.getenv("OLLAMA_API_KEY", "") or config.ai.api_key,
+        api_key=resolve_profile_api_key(get_profile_api_key(profile.name), config.ai.api_key),
         base_url=profile.base_url,
         model=profile.model,
         default_temperature=profile.temperature,

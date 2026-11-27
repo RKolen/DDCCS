@@ -22,7 +22,6 @@ class DecomposedQueryTest extends TestCase {
 
     $this->assertSame(['milvus'], $query->backends);
     $this->assertSame('brooding ranger', $query->semanticQuery);
-    $this->assertSame('brooding ranger', $query->semanticQuery);
     $this->assertSame([], $query->entityTypes);
     $this->assertSame([], $query->equipmentFilters);
     $this->assertSame([], $query->speciesFilters);

@@ -8,6 +8,7 @@ to config files.
 
 from typing import Any, Dict, Optional
 
+from src.config.config_loader import get_profile_api_key
 from src.config.config_types import ModelProfile, ModelRegistryConfig
 
 
@@ -101,6 +102,9 @@ class TaskRouter:
             kwargs["model"] = profile.model
         if profile.base_url:
             kwargs["base_url"] = profile.base_url
+        profile_key = get_profile_api_key(profile.name)
+        if profile_key:
+            kwargs["api_key"] = profile_key
         kwargs["default_temperature"] = profile.temperature
         kwargs["default_max_tokens"] = profile.max_tokens
         return kwargs

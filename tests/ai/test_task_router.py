@@ -6,6 +6,7 @@ Ensures task routing produces the expected model profiles.
 """
 
 from typing import Any
+from unittest.mock import patch
 
 from tests.test_helpers import safe_from_import
 
@@ -204,6 +205,17 @@ def test_task_router_get_client_kwargs_contents():
     print("  [OK] Client kwargs contain correct values")
 
 
+def test_task_router_get_client_kwargs_forwards_profile_api_key():
+    """A profile's own api_key reaches the client kwargs; no key means none."""
+    print("\n[TEST] TaskRouter.get_client_kwargs api_key")
+    router = TaskRouter(_make_registry())
+    env = {"AI_CREATIVE_API_KEY": "creative-key", "AI_FAST_API_KEY": ""}
+    with patch.dict("os.environ", env):
+        assert router.get_client_kwargs("combat_narration")["api_key"] == "creative-key"
+        assert "api_key" not in router.get_client_kwargs("story_analysis")
+    print("  [OK] Profile api_key forwarded only when set")
+
+
 def test_task_router_get_client_kwargs_empty_without_registry():
     """TaskRouter.get_client_kwargs returns empty dict without a registry."""
     print("\n[TEST] TaskRouter.get_client_kwargs no registry")
@@ -344,6 +356,7 @@ def run_all_tests() -> None:
     test_task_router_missing_profile_falls_back_to_default()
     test_task_router_no_registry_returns_none()
     test_task_router_get_client_kwargs_contents()
+    test_task_router_get_client_kwargs_forwards_profile_api_key()
     test_task_router_get_client_kwargs_empty_without_registry()
     test_model_registry_initialize_and_get_active()
     test_model_registry_switch_profile_valid()

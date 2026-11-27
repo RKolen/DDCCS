@@ -73,6 +73,14 @@ If `SIDECAR_SECRET` is set, every request except `/health` must send a matching
 `X-Sidecar-Secret` header. When `SIDECAR_SECRET` is unset, all requests are
 allowed (local dev default).
 
+### Model profile API keys
+
+Profile calls (`ai_profiles.build_profile_client`) send the first key that is
+set: the profile's own `AI_CREATIVE_API_KEY` / `AI_FAST_API_KEY`, then
+`OPENAI_API_KEY`, then `OLLAMA_API_KEY`. The Ollama key is only a placeholder,
+so it comes last and never replaces a real hosted key. Separate profile keys let
+the creative and fast profiles use different hosted providers.
+
 ---
 
 ## Consumers

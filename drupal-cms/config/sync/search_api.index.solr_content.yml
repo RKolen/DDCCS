@@ -174,14 +174,6 @@ field_settings:
         - field.storage.taxonomy_term.field_spell_school
       module:
         - taxonomy
-  tid:
-    label: 'Term ID'
-    datasource_id: 'entity:taxonomy_term'
-    property_path: tid
-    type: integer
-    dependencies:
-      module:
-        - taxonomy
   status:
     label: 'Publishing status'
     datasource_id: 'entity:node'
@@ -190,6 +182,14 @@ field_settings:
     dependencies:
       module:
         - node
+  tid:
+    label: 'Term ID'
+    datasource_id: 'entity:taxonomy_term'
+    property_path: tid
+    type: integer
+    dependencies:
+      module:
+        - taxonomy
   title:
     label: Title
     datasource_id: 'entity:node'
