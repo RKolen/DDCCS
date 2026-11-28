@@ -253,6 +253,11 @@
   border-radius: 3px;
 }
 .toggle-row > span { margin: 0 !important; }
+/* A toggle row with a description: label and switch on the first line, the
+   description wrapping onto its own full-width line below. */
+.toggle-row { flex-wrap: wrap; row-gap: 8px; }
+.toggle-row > small { flex-basis: 100%; }
+.toggle-row .toggle { flex-shrink: 0; }
 
 .slider-row { display: flex; align-items: center; gap: 12px; }
 .slider-row input[type="range"] { flex: 1; accent-color: var(--brass); }

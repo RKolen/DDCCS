@@ -27,7 +27,7 @@ import {
    Types
 ───────────────────────────────────────────────────────────── */
 
-type InputKind = 'select' | 'textarea' | 'segment' | 'text' | 'static' | 'spotlight';
+type InputKind = 'select' | 'textarea' | 'segment' | 'text' | 'static' | 'spotlight' | 'party';
 
 interface InputSpec {
   id: string;
@@ -474,14 +474,17 @@ interface StoryRequest {
 /**
  * Build the story request from the form and the console data.
  *
- * Shared by the local stream and the agent hand-off, so both runners are
- * asked for exactly the same story.
+ * Shared by the local stream and the agent hand-off. The cast is chosen
+ * differently: a local run takes the spotlight selection, capped at five so a
+ * small model's prompt stays manageable; an agent run takes every party member
+ * left ticked in the party picker, with no cap.
  *
- * @param fv The form values.
- * @param cd The console data.
+ * @param fv    The form values.
+ * @param cd    The console data.
+ * @param agent True when the story is handed off to the agent.
  * @returns The request body and its expected length.
  */
-function buildStoryRequest(fv: Record<string, string>, cd: ConsoleData): StoryRequest {
+function buildStoryRequest(fv: Record<string, string>, cd: ConsoleData, agent: boolean): StoryRequest {
   const campaignName = fv.series || cd.campaigns[0]?.name || '';
   const campaign = cd.campaigns.find(c => c.name === campaignName);
   const partyIds = campaign?.currentPartyIds ?? [];
@@ -490,11 +493,15 @@ function buildStoryRequest(fv: Record<string, string>, cd: ConsoleData): StoryRe
   const allNums = campaignStories.map(s => s.storyNumber ?? 0);
   const nextNum = allNums.length > 0 ? Math.max(...allNums) + 1 : 1;
 
-  // Resolve spotlight selection — fall back to first 5 party chars when unset
+  // Agent: the whole party minus anyone unticked. Local: the spotlight
+  // selection, falling back to the first 5 party characters when unset.
   const sv = parseSpotlight(fv.spotlight ?? '');
-  const spotlightNames = sv.fixed.length > 0 || sv.random !== null
-    ? [...sv.fixed, ...(sv.random !== null ? [sv.random] : [])]
-    : allPartyChars.slice(0, 5).map(c => c.title);
+  const excluded = parseExcluded(fv.party ?? '');
+  const spotlightNames = agent
+    ? allPartyChars.map(c => c.title).filter(name => !excluded.includes(name))
+    : sv.fixed.length > 0 || sv.random !== null
+      ? [...sv.fixed, ...(sv.random !== null ? [sv.random] : [])]
+      : allPartyChars.slice(0, 5).map(c => c.title);
 
   const spotlightChars = spotlightNames
     .map(name => allPartyChars.find(c => c.title === name))
@@ -608,7 +615,7 @@ function useAiRun(
 
     if (isReal && runner === 'agent') {
       const t0 = Date.now();
-      const { body } = buildStoryRequest(formValuesRef.current, consoleDataRef.current);
+      const { body } = buildStoryRequest(formValuesRef.current, consoleDataRef.current, true);
       timerRef.current = setInterval(() => {
         setElapsed((Date.now() - t0) / 1000);
       }, 100);
@@ -633,7 +640,7 @@ function useAiRun(
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       const t0 = Date.now();
-      const { body, maxChars } = buildStoryRequest(formValuesRef.current, consoleDataRef.current);
+      const { body, maxChars } = buildStoryRequest(formValuesRef.current, consoleDataRef.current, false);
 
       const intervalId = setInterval(() => {
         setElapsed((Date.now() - t0) / 1000);
@@ -864,6 +871,82 @@ function scoreColor(score: number): string {
   return 'var(--brass-bright)';
 }
 
+/**
+ * Read the party picker's value: the names left out of the story.
+ *
+ * The picker stores who is unticked rather than who is ticked, so an untouched
+ * picker - an empty value - means the whole party.
+ *
+ * @param raw The stored JSON array, or an empty string.
+ * @returns The excluded character names.
+ */
+function parseExcluded(raw: string): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((n): n is string => typeof n === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────
+   PartyPicker — the whole party, no cap (agent hand-off only)
+───────────────────────────────────────────────────────────── */
+
+interface PartyPickerProps {
+  options: string[];
+  value: string;
+  onChange: (v: string) => void;
+}
+
+/**
+ * Pick the story's cast from the whole party, with no cap.
+ *
+ * Replaces the spotlight picker when the story is handed off to an agent: the
+ * five-character cap and spotlight weighting exist to keep a small local
+ * model's prompt manageable, which an agent does not need. Everyone starts
+ * ticked; untick anyone to leave them out.
+ */
+function PartyPicker({ options, value, onChange }: PartyPickerProps): React.ReactElement {
+  const excluded = parseExcluded(value);
+  const emit = (next: string[]): void => { onChange(JSON.stringify(next)); };
+  const toggle = (name: string): void => {
+    emit(excluded.includes(name) ? excluded.filter(n => n !== name) : [...excluded, name]);
+  };
+  const included = options.filter(n => !excluded.includes(n)).length;
+
+  return (
+    <div className="spotlight-picker">
+      <div className="spotlight-chars">
+        {options.map(name => {
+          const on = !excluded.includes(name);
+          return (
+            <button
+              key={name}
+              type="button"
+              className={`spotlight-char${on ? ' is-pinned' : ''}`}
+              onClick={() => { toggle(name); }}
+              title={on ? 'Click to leave out' : 'Click to include'}
+            >
+              {name}
+            </button>
+          );
+        })}
+      </div>
+      <div className="spotlight-random-row">
+        <button type="button" className="spotlight-roll" onClick={() => { emit([]); }}>
+          All
+        </button>
+        <button type="button" className="spotlight-roll" onClick={() => { emit(options); }}>
+          None
+        </button>
+        <span className="spotlight-count">{included} / {options.length}</span>
+      </div>
+    </div>
+  );
+}
+
 interface SpotlightPickerProps {
   options: string[];
   maxFixed: number;
@@ -987,6 +1070,16 @@ interface FormControlProps {
 function AiFormControl({ input, value, onChange }: FormControlProps): React.ReactElement {
   if (input.kind === 'static') {
     return <span className="ai-form-static">{value ?? ''}</span>;
+  }
+
+  if (input.kind === 'party') {
+    return (
+      <PartyPicker
+        options={input.options ?? []}
+        value={value ?? ''}
+        onChange={onChange}
+      />
+    );
   }
 
   if (input.kind === 'spotlight') {
@@ -1148,7 +1241,8 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
   }, [actionId, activeCampaignName]);
 
   React.useEffect(() => {
-    if (actionId !== 's-add' || !activeCampaignName) return;
+    // An agent hand-off has no spotlight, so it never asks for scores.
+    if (actionId !== 's-add' || !activeCampaignName || run.handsOff) return;
     const partyIds = data.campaigns.find(c => c.name === activeCampaignName)?.currentPartyIds ?? [];
     const partyNames = data.characters
       .filter(c => partyIds.includes(c.id) && c.characterType !== false)
@@ -1163,7 +1257,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
       const payload = (await res.json()) as { scores: Record<string, number> };
       setScores(payload.scores ?? {});
     }).catch(() => undefined);
-  }, [actionId, activeCampaignName, data.campaigns, data.characters]);
+  }, [actionId, activeCampaignName, data.campaigns, data.characters, run.handsOff]);
 
   const resolvedInputs = React.useMemo((): InputSpec[] => {
     if (actionId !== 's-add') return preset?.inputs ?? [];
@@ -1185,10 +1279,13 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
       } else if (inp.id === 'order') {
         result.push({ ...inp, options: [nextSlot], default: nextSlot });
       } else if (inp.id === 'beats') {
-        result.push({
-          id: 'spotlight', label: 'Featured characters', kind: 'spotlight' as InputKind,
-          options: partyNames, maxFixed: 4, scores: spotlightScores,
-        });
+        // Handed off to an agent: the whole party, no cap and no spotlight.
+        result.push(run.handsOff
+          ? { id: 'party', label: 'Featured characters', kind: 'party' as InputKind, options: partyNames }
+          : {
+            id: 'spotlight', label: 'Featured characters', kind: 'spotlight' as InputKind,
+            options: partyNames, maxFixed: 4, scores: spotlightScores,
+          });
         result.push({
           id: 'location', label: 'Location', kind: 'text' as InputKind,
           placeholder: 'Enter the location of the session (optional)',
@@ -1199,7 +1296,10 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
       }
     }
     return result;
-  }, [actionId, data.campaigns, data.characters, data.stories, formValues.series, activeCampaignName, preset, spotlightScores]);
+  }, [
+    actionId, data.campaigns, data.characters, data.stories, formValues.series,
+    activeCampaignName, preset, spotlightScores, run.handsOff,
+  ]);
 
   if (preset === undefined) {
     return <div className="screen-blurb">Unknown action: {actionId}</div>;
@@ -1455,7 +1555,8 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
   }, [actionId, activeCampaignName]);
 
   React.useEffect(() => {
-    if (actionId !== 's-add' || !activeCampaignName) return;
+    // An agent hand-off has no spotlight, so it never asks for scores.
+    if (actionId !== 's-add' || !activeCampaignName || run.handsOff) return;
     const partyIds = data.campaigns.find(c => c.name === activeCampaignName)?.currentPartyIds ?? [];
     const partyNames = data.characters
       .filter(c => partyIds.includes(c.id) && c.characterType !== false)
@@ -1470,7 +1571,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
       const payload = (await res.json()) as { scores: Record<string, number> };
       setScores(payload.scores ?? {});
     }).catch(() => undefined);
-  }, [actionId, activeCampaignName, data.campaigns, data.characters]);
+  }, [actionId, activeCampaignName, data.campaigns, data.characters, run.handsOff]);
 
   const resolvedInputs = React.useMemo((): InputSpec[] => {
     if (actionId !== 's-add') return preset?.inputs ?? [];
@@ -1492,10 +1593,13 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
       } else if (inp.id === 'order') {
         result.push({ ...inp, options: [nextSlot], default: nextSlot });
       } else if (inp.id === 'beats') {
-        result.push({
-          id: 'spotlight', label: 'Featured characters', kind: 'spotlight' as InputKind,
-          options: partyNames, maxFixed: 4, scores: spotlightScores,
-        });
+        // Handed off to an agent: the whole party, no cap and no spotlight.
+        result.push(run.handsOff
+          ? { id: 'party', label: 'Featured characters', kind: 'party' as InputKind, options: partyNames }
+          : {
+            id: 'spotlight', label: 'Featured characters', kind: 'spotlight' as InputKind,
+            options: partyNames, maxFixed: 4, scores: spotlightScores,
+          });
         result.push({
           id: 'location', label: 'Location', kind: 'text' as InputKind,
           placeholder: 'Enter location of this session',
@@ -1506,7 +1610,10 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
       }
     }
     return result;
-  }, [actionId, data.campaigns, data.characters, data.stories, formValues.series, activeCampaignName, preset, spotlightScores]);
+  }, [
+    actionId, data.campaigns, data.characters, data.stories, formValues.series,
+    activeCampaignName, preset, spotlightScores, run.handsOff,
+  ]);
 
   if (preset === undefined) {
     return <div className="screen-blurb">Unknown action: {actionId}</div>;

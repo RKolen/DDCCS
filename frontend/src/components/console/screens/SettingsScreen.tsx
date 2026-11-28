@@ -71,8 +71,8 @@ function HandoffToggleRow(): React.ReactElement {
       />
       <small>
         Hands story generation to {AGENT_NAME} on this machine, on your own plan. The console
-        opens VS Code with the command ready; press Enter there. Off, everything runs on the
-        local models.
+        opens {AGENT_NAME} with the command ready when it can, and always shows the command to
+        copy. Off, everything runs on the local models.
       </small>
     </label>
   );

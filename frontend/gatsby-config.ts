@@ -37,6 +37,22 @@ const authHeader = DRUPAL_TOKEN
   ? `Bearer ${DRUPAL_TOKEN}`
   : undefined;
 
+/**
+ * Seconds between dev-mode re-fetches of the Drupal schema, from
+ * DRUPAL_REFETCH_INTERVAL; 0 turns polling off. /__refresh already pushes
+ * content changes immediately, so this is only the fallback, and every
+ * re-fetch rebuilds the stitched schema: on a 16 GB machine the 30 s default
+ * grew the dev server to its 4 GB heap limit in about an hour. Unset or
+ * invalid keeps the 30 s default.
+ */
+function refetchInterval(): number | undefined {
+  const raw = process.env.DRUPAL_REFETCH_INTERVAL?.trim();
+  if (!raw) return 30;
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 0) return 30;
+  return seconds === 0 ? undefined : seconds;
+}
+
 const config: GatsbyConfig = {
   siteMetadata: {
     title: SITE_TITLE ?? 'D&D Campaign Console',
@@ -50,10 +66,10 @@ const config: GatsbyConfig = {
         fieldName: 'drupal',
         url: `${DRUPAL_URL}/graphql`,
         headers: authHeader ? { Authorization: authHeader } : {},
-        // Poll Drupal every 30 s in dev so content changes propagate
-        // without needing a manual restart. /__refresh provides the
-        // immediate push; refetchInterval is the fallback safety net.
-        refetchInterval: 30,
+        // Poll Drupal in dev so content changes propagate without a manual
+        // restart. /__refresh provides the immediate push; refetchInterval
+        // is the fallback safety net (DRUPAL_REFETCH_INTERVAL, see above).
+        refetchInterval: refetchInterval(),
       },
     },
     'gatsby-plugin-image',

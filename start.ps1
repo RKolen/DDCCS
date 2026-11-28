@@ -255,6 +255,13 @@ if (-not (Test-Path (Join-Path $FrontendDir '.env.development'))) {
     Write-Host '==> Starting Gatsby dev server (background)...'
     $env:ENABLE_GATSBY_REFRESH_ENDPOINT = 'true'
     if ($env:MKCERT_CA) { $env:NODE_EXTRA_CA_CERTS = $env:MKCERT_CA }
+    # Heap ceiling for the dev server. `gatsby develop` serves from a child
+    # Node process, which inherits NODE_OPTIONS but not command-line flags.
+    $heapMb = Get-EnvOrDefault 'GATSBY_MAX_OLD_SPACE_MB' ''
+    if ($heapMb -match '^\d+$') {
+        $env:NODE_OPTIONS = "$env:NODE_OPTIONS --max-old-space-size=$heapMb".Trim()
+        Write-Host "    Node heap limit: $heapMb MB"
+    }
     # Answer Gatsby's interactive port-conflict prompt with 'n' so the
     # background process never blocks waiting for keyboard input.
     $answer = Join-Path $env:TEMP 'ddccs-gatsby-answer.txt'

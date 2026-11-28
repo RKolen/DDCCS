@@ -43,24 +43,24 @@ processing is being worked elsewhere.
 Only `dnd_story_generation` jobs can be handed off for now.
 
 Write the story the `prompt` asks for, following it exactly: the beats in
-order, the point of view, the formatting rules, and roughly `targetWords`
-words. The prompt is the same one the local model gets, so do not add a title
-or anything it does not ask for.
+order, the point of view, and the formatting rules. The prompt is the same one
+the local model gets, so do not add a title or anything it does not ask for.
+
+`targetWords` is a guide to the story's scale, not a limit. Write the story at
+about that length in one pass, and do not count words, trim, or rewrite it
+afterwards to hit the number: a story somewhat over or under is fine, and the
+user decides in the console whether it works.
 
 The campaign content in the prompt belongs to the user's real game. Never
 write it, or the story, into any file inside the repository. Put the story in
 a temporary file outside the project (the system temp directory), UTF-8
 encoded.
 
-## 4. Check with the user, when there is one
+## 4. Send it back
 
-If you are in a conversation with the user, show the story and ask whether to
-send it to the console or change something first; revise as asked. A
-completed job cannot be completed again, so iterate before step 5. If you are
-running without a conversation, go straight to step 5: the user reviews the
-result in the console.
-
-## 5. Send it back
+Do not ask the user to approve the result first. Review happens in the
+console, where the user accepts, discards or regenerates it; asking here as
+well only makes them accept it twice.
 
 ```text
 PY -m src.handoff complete <id> --text-file <temp file> --message "<one line summary>"

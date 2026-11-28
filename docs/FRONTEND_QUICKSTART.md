@@ -172,7 +172,13 @@ Each task maps to a page and the serverless function or service behind it.
 **Try it:** open the story forge, pick a campaign and party, enter beats, and
 generate — text streams in live from the LLM. Save it, and it is written to
 Drupal via `createStory`; the new story appears on the Stories page after
-Gatsby's 30-second refetch (or restart the dev server).
+Gatsby's refetch (every 30 seconds by default, `DRUPAL_REFETCH_INTERVAL` in
+`frontend/.env.development`) or a restart of the dev server.
+
+If the dev server dies with "JavaScript heap out of memory" during a long
+session, raise `DRUPAL_REFETCH_INTERVAL` (each refetch rebuilds the stitched
+schema) and, with `start.ps1`, set `GATSBY_MAX_OLD_SPACE_MB` in the root
+`.env`.
 
 ---
 

@@ -478,6 +478,12 @@ The agent is described by three settings, so no vendor is named in the code
 Only Claude Code has been tested; other agent CLIs should work with small
 changes.
 
+With the switch on, the story screen also drops the local cast limits: the
+spotlight picker (4 pinned + 1 random, weighted by spotlight scores) becomes a
+plain **party picker** with every party member ticked, no cap, and no spotlight
+request. Those limits keep a small local model's prompt manageable; an agent
+does not need them. Untick anyone to leave them out.
+
 1. The story request - built by `buildStoryRequest()`, the same body the
    local stream sends - is queued as a `dnd_story_generation` job with
    `runner: "agent"`.
