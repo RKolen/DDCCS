@@ -89,7 +89,8 @@ The original system, now repositioned as a reusable engine. It powers:
 
 ## How the frontend reaches the backend
 
-The frontend uses three distinct channels.
+The frontend uses three request channels, plus queued jobs (channel 4) that a
+job can hand to an agent CLI instead of the host (channel 5).
 
 ### Channel 1 — GraphQL reads (Drupal)
 
@@ -299,6 +300,58 @@ The processor is started by `start.sh` (`JOB_QUEUE_ENABLED`, logs to
 the host over its Docker gateway rather than loopback, the sidecar listens on
 `SIDECAR_BIND_HOST` (every interface) while host clients keep dialling
 `SIDECAR_HOST`.
+
+### Channel 5 — Jobs handed off to an agent CLI (opt-in, per machine)
+
+A queued job has a **runner**. `local` jobs sit on `dnd_ai` and the host loop
+above runs them on local models. `agent` jobs sit on `dnd_handoff`, which
+nothing in Drupal processes: an agent CLI on the operator's machine, on their
+own plan, takes the processor's place. Only Claude Code has been tested; any
+agent CLI that can run shell commands should work with small changes.
+
+```text
+console (Write with <agent> on)
+   |  enqueueAiJob(runner: agent)           payload identical to a local job
+   v
+Drupal dnd_handoff queue  <-- nothing processes it
+   |
+   |  console shows GATSBY_AGENT_COMMAND for the job, and opens
+   |  GATSBY_AGENT_OPEN_URL when one is set (Claude Code in VS Code:
+   |  vscode://anthropic.claude-code/open?prompt=/ddccs-inbox <id>)
+   v
+agent (operator starts it)        follows docs/HANDOFF_WORKER.md
+   |  python -m src.handoff claim <id>
+   |     -> console api/handoff-prompt      same prompt builder as the local runner
+   |  writes the result
+   |  python -m src.handoff complete <id>   result stored in the job type's own shape
+   v
+console poll -> same review screen -> accept -> existing Drupal mutation
+```
+
+Four properties make this safe to have in the codebase:
+
+- **The operator starts every run.** Nothing works a hand-off job until the
+  operator starts the agent on it; there is no API key and no background
+  polling.
+- **Off unless switched on.** The switch only exists where
+  `GATSBY_AGENT_HANDOFF=true` is set; everywhere else every job is local and
+  nothing leaves the machine.
+- **No vendor in the code.** The agent's name, command and open link are
+  per-machine settings, and the steps live in an agent-neutral guide,
+  `docs/HANDOFF_WORKER.md`. The Claude Code skill `/ddccs-inbox` only points at
+  it.
+- **One job system, one review flow.** A hand-off job is an ordinary
+  `dnd_jobs` job with the same payload and result shape, so status, review,
+  clearing, and `requeueAiJob(runner: local)` - "retry locally" - all work
+  unchanged.
+
+Story generation is the first job type wired through it. The rest of the
+design (other job types, parallel sessions started from the console, one
+session per character, and per-character knowledge) is planned. Pieces:
+`src/handoff/`, `frontend/src/api/handoff-prompt.ts`,
+`frontend/src/utils/handoff.ts`, `docs/HANDOFF_WORKER.md`,
+`.claude/skills/ddccs-inbox/`, and the `dnd_handoff` queue in `dnd_jobs` (see
+`docs/DRUPAL.md`).
 
 ### Engine to Drupal — `drupal_sync`
 

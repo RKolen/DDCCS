@@ -6,6 +6,7 @@
  */
 
 import * as React from 'react';
+import { AGENT_NAME, openHandoff } from '../../utils/handoff';
 import type {
   IconName, ActivityItem, Campaign,
 } from './menuData';
@@ -119,7 +120,9 @@ interface ActivityRowProps {
 
 export function ActivityRow({ item, onOpen, onRequeue }: ActivityRowProps): React.ReactElement {
   const openable = item.target != null && onOpen != null;
-  const requeueable = Boolean(item.stalled) && item.jobId != null && onRequeue != null;
+  const retryLocally = Boolean(item.retryLocally);
+  const requeueable = (Boolean(item.stalled) || retryLocally) && item.jobId != null && onRequeue != null;
+  const handoffJobId = item.handoffOpen ? item.jobId : undefined;
   return (
     <div className={`activity-row activity-${item.status}${item.needsReview ? ' activity-review' : ''}${item.stalled ? ' activity-stalled' : ''}`}>
       <div className="activity-head">
@@ -136,8 +139,17 @@ export function ActivityRow({ item, onOpen, onRequeue }: ActivityRowProps): Reac
           <div className="activity-bar-fill" style={{ width: `${item.progress * 100}%` }} />
         </div>
       )}
-      {(openable || requeueable) && (
+      {(openable || requeueable || handoffJobId != null) && (
         <div className="activity-actions">
+          {handoffJobId != null && (
+            <button
+              type="button"
+              className="activity-open"
+              onClick={() => { openHandoff(handoffJobId); }}
+            >
+              <Icon name="chevron" size={10} /> Open {AGENT_NAME}
+            </button>
+          )}
           {openable && (
             <button
               type="button"
@@ -154,7 +166,7 @@ export function ActivityRow({ item, onOpen, onRequeue }: ActivityRowProps): Reac
               className="activity-open needs-requeue"
               onClick={() => onRequeue?.(item)}
             >
-              <Icon name="play" size={10} /> Requeue
+              <Icon name="play" size={10} /> {retryLocally ? 'Retry locally' : 'Requeue'}
             </button>
           )}
         </div>

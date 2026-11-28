@@ -14,10 +14,13 @@ use GraphQL\Language\Source;
 /**
  * Extends the GraphQL Compose schema with the AI job queue surface.
  *
- * Two mutations and two queries: the console enqueues work and gets a job id
- * back instantly rather than holding a request open for the minutes a CPU model
- * run takes, polls for the outcome, and then accepts or discards what the job
- * produced. Nothing a job generates reaches the content without that last step.
+ * The console enqueues work and gets a job id back instantly rather than
+ * holding a request open for the minutes a CPU model run takes, polls for the
+ * outcome, and then accepts or discards what the job produced. Nothing a job
+ * generates reaches the content without that last step.
+ *
+ * A job runs locally or is handed off to the agent. The hand-off mutations
+ * (claim, complete, fail) are how the agent takes the processor's place.
  */
 #[SchemaExtension(
   id: "dnd_jobs",
@@ -49,7 +52,8 @@ class JobsSchemaExtension extends SdlSchemaExtensionPluginBase {
       $builder->produce('enqueue_ai_job')
         ->map('type', $builder->fromArgument('type'))
         ->map('payload', $builder->fromArgument('payload'))
-        ->map('label', $builder->fromArgument('label')),
+        ->map('label', $builder->fromArgument('label'))
+        ->map('runner', $builder->fromArgument('runner')),
     );
 
     $registry->addFieldResolver(
@@ -64,7 +68,37 @@ class JobsSchemaExtension extends SdlSchemaExtensionPluginBase {
       'Mutation',
       'requeueAiJob',
       $builder->produce('requeue_ai_job')
+        ->map('id', $builder->fromArgument('id'))
+        ->map('runner', $builder->fromArgument('runner')),
+    );
+
+    // The three hand-off mutations share one producer; the operation is fixed
+    // per field, and "fail" passes its reason through the message slot.
+    $registry->addFieldResolver(
+      'Mutation',
+      'claimHandoffJob',
+      $builder->produce('handoff_ai_job')
+        ->map('operation', $builder->fromValue('claim'))
         ->map('id', $builder->fromArgument('id')),
+    );
+
+    $registry->addFieldResolver(
+      'Mutation',
+      'completeHandoffJob',
+      $builder->produce('handoff_ai_job')
+        ->map('operation', $builder->fromValue('complete'))
+        ->map('id', $builder->fromArgument('id'))
+        ->map('result', $builder->fromArgument('result'))
+        ->map('message', $builder->fromArgument('message')),
+    );
+
+    $registry->addFieldResolver(
+      'Mutation',
+      'failHandoffJob',
+      $builder->produce('handoff_ai_job')
+        ->map('operation', $builder->fromValue('fail'))
+        ->map('id', $builder->fromArgument('id'))
+        ->map('message', $builder->fromArgument('reason')),
     );
 
     $registry->addFieldResolver(
@@ -94,7 +128,7 @@ class JobsSchemaExtension extends SdlSchemaExtensionPluginBase {
     // they go through the same producer.
     $shapes = [
       'AiJob' => [
-        'id', 'type', 'state', 'label', 'message', 'result',
+        'id', 'type', 'runner', 'state', 'label', 'message', 'request', 'result',
         'subjectId', 'stalled', 'created', 'processed',
       ],
       'AiJobClearResult' => ['cleared', 'kept'],

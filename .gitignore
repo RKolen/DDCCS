@@ -26,6 +26,15 @@ skills/
 skills-lock.json
 *.claude
 
+# Except the project's own Claude Code hand-off skill, a thin pointer to the
+# agent-neutral docs/HANDOFF_WORKER.md. Everything else under .claude/ -
+# settings.local.json included - stays ignored.
+!.claude/
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/ddccs-inbox/
+
 # Ignore OS-specific files
 .DS_Store
 Thumbs.db

@@ -22,6 +22,7 @@ tests/
 |-- combat/          # Tests for src/combat/
 |-- config/          # Tests for src/config/
 |-- dm/              # Tests for src/dm/
+|-- handoff/         # Tests for src/handoff/ (agent hand-off client + CLI)
 |-- integration/     # Cross-module integration tests
 |-- items/           # Tests for src/items/
 |-- npcs/            # Tests for src/npcs/

@@ -41,6 +41,11 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
       data_type: "string",
       label: new TranslatableMarkup("Display label"),
     ),
+    "runner" => new ContextDefinition(
+      data_type: "string",
+      label: new TranslatableMarkup("Runner: local or agent"),
+      required: FALSE,
+    ),
   ],
 )]
 final class EnqueueAiJob extends DataProducerPluginBase implements ContainerFactoryPluginInterface {
@@ -85,15 +90,17 @@ final class EnqueueAiJob extends DataProducerPluginBase implements ContainerFact
    *   The JSON-encoded job payload.
    * @param string $label
    *   The display label for the activity bar.
+   * @param string|null $runner
+   *   Who runs the job: "local" (the default) or "agent".
    *
    * @return array<string, mixed>
    *   The queued job record.
    *
    * @throws \GraphQL\Error\UserError
    *   When the payload is not a JSON object, the job type is not registered,
-   *   or the queue is unavailable.
+   *   the runner is unknown, or the queue is unavailable.
    */
-  public function resolve(string $type, string $payload, string $label): array {
+  public function resolve(string $type, string $payload, string $label, ?string $runner = NULL): array {
     $decoded = json_decode($payload, TRUE);
     if (!is_array($decoded)) {
       throw new UserError('Job payload must be a JSON-encoded object.');
@@ -105,8 +112,13 @@ final class EnqueueAiJob extends DataProducerPluginBase implements ContainerFact
     }
     $decoded['label'] = $label;
 
+    $runner = trim((string) $runner);
     try {
-      return $this->jobQueue->enqueue(trim($type), $decoded);
+      return $this->jobQueue->enqueue(
+        trim($type),
+        $decoded,
+        $runner === '' ? JobQueue::RUNNER_LOCAL : $runner,
+      );
     }
     catch (PluginException) {
       // Uncaught, GraphQL masks this as "Internal server error".

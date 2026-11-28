@@ -1,0 +1,137 @@
+"""Command line for working hand-off jobs from an agent CLI.
+
+Usage (from the project root, with the project's virtualenv Python)::
+
+    python -m src.handoff list
+    python -m src.handoff claim <job id>
+    python -m src.handoff complete <job id> --text-file <path> [--message <text>]
+    python -m src.handoff fail <job id> --reason <text>
+
+``claim`` prints the job and the prompt to work it from as JSON. Output is
+ASCII-escaped JSON so it survives any console encoding.
+"""
+
+import argparse
+import json
+import sys
+from typing import Any, Dict, List, Optional
+
+from src.handoff.handoff_client import (
+    HandoffError,
+    HandoffJob,
+    claim_job,
+    complete_job,
+    fail_job,
+    fetch_prompt,
+    get_job,
+    list_waiting,
+    prepare_environment,
+)
+from src.utils.file_io import read_text_file
+
+
+def _job_summary(job: HandoffJob) -> Dict[str, Any]:
+    """Return the parts of a job worth printing.
+
+    Args:
+        job: The job.
+
+    Returns:
+        A JSON-ready summary.
+    """
+    return {"id": job.job_id, "type": job.job_type, "state": job.state, "label": job.label}
+
+
+def _print(data: Any) -> None:
+    """Print data as ASCII-escaped JSON.
+
+    Args:
+        data: Anything json can encode.
+    """
+    print(json.dumps(data, indent=2))
+
+
+def _cmd_list(_args: argparse.Namespace) -> None:
+    """Print the open hand-off jobs."""
+    _print([_job_summary(job) for job in list_waiting()])
+
+
+def _cmd_claim(args: argparse.Namespace) -> None:
+    """Claim a job and print it with its prompt.
+
+    The prompt is built before the claim. Building it changes nothing, so if
+    the console is down the job is still queued and can be claimed later; the
+    other way round, a failed prompt left a claimed job nobody was working.
+    """
+    prompt = fetch_prompt(get_job(args.job_id))
+    job = claim_job(args.job_id)
+    _print({
+        "job": _job_summary(job),
+        "targetWords": prompt.target_words,
+        "prompt": prompt.prompt,
+    })
+
+
+def _cmd_complete(args: argparse.Namespace) -> None:
+    """Complete a claimed job with the text in a file."""
+    text = read_text_file(args.text_file)
+    if text is None:
+        raise HandoffError(f"No such file: {args.text_file}")
+    _print(_job_summary(complete_job(args.job_id, text, args.message or "")))
+
+
+def _cmd_fail(args: argparse.Namespace) -> None:
+    """Fail a claimed job with a reason."""
+    _print(_job_summary(fail_job(args.job_id, args.reason)))
+
+
+def _parser() -> argparse.ArgumentParser:
+    """Build the argument parser.
+
+    Returns:
+        The parser, with one subcommand per operation.
+    """
+    parser = argparse.ArgumentParser(prog="python -m src.handoff", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    commands.add_parser("list", help="List open hand-off jobs.").set_defaults(run=_cmd_list)
+
+    claim = commands.add_parser("claim", help="Claim a job and print its prompt.")
+    claim.add_argument("job_id")
+    claim.set_defaults(run=_cmd_claim)
+
+    complete = commands.add_parser("complete", help="Complete a claimed job.")
+    complete.add_argument("job_id")
+    complete.add_argument("--text-file", required=True, help="UTF-8 file holding the result text.")
+    complete.add_argument("--message", help="Summary for the activity bar.")
+    complete.set_defaults(run=_cmd_complete)
+
+    fail = commands.add_parser("fail", help="Fail a claimed job.")
+    fail.add_argument("job_id")
+    fail.add_argument("--reason", required=True, help="Why the work could not be finished.")
+    fail.set_defaults(run=_cmd_fail)
+
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Run one hand-off command.
+
+    Args:
+        argv: The arguments, without the program name. Defaults to sys.argv.
+
+    Returns:
+        The process exit code: 0 on success, 1 on a hand-off error.
+    """
+    args = _parser().parse_args(argv)
+    prepare_environment()
+    try:
+        args.run(args)
+    except HandoffError as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -7,6 +7,9 @@ import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
  * runs during this call: the work is picked up by the single queue processor on
  * the host, so the console can start several jobs and navigate away. Poll
  * `job-status.ts` with the returned id to follow one.
+ *
+ * `runner: "agent"` hands the job off instead: it waits on the hand-off queue
+ * until an agent CLI claims it. Omitted, the job runs locally as before.
  */
 
 interface EnqueueBody {
@@ -16,11 +19,14 @@ interface EnqueueBody {
   payload: Record<string, unknown>;
   /** Display name for the activity bar. */
   label:   string;
+  /** "local" (default) or "agent". */
+  runner?: string;
 }
 
 interface AiJob {
   id:        string;
   type:      string;
+  runner:    string | null;
   state:     string;
   label:     string;
   message:   string | null;
@@ -37,9 +43,9 @@ interface GraphQlResponse {
 }
 
 const ENQUEUE_MUTATION = `
-  mutation EnqueueAiJob($type: String!, $payload: String!, $label: String!) {
-    enqueueAiJob(type: $type, payload: $payload, label: $label) {
-      id type state label message result subjectId stalled created processed
+  mutation EnqueueAiJob($type: String!, $payload: String!, $label: String!, $runner: String) {
+    enqueueAiJob(type: $type, payload: $payload, label: $label, runner: $runner) {
+      id type runner state label message result subjectId stalled created processed
     }
   }
 `;
@@ -89,6 +95,7 @@ export default async function handler(
           type:    body.type.trim(),
           payload: JSON.stringify(body.payload),
           label:   body.label.trim(),
+          runner:  body.runner?.trim() || null,
         },
       }),
     });

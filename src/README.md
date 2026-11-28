@@ -40,6 +40,10 @@ src/
 |   |-- arc_reports.py       # Report generation
 |   `-- arc_storage.py       # Arc data persistence
 |
+|-- handoff/            # Console jobs handed off to an agent CLI
+|   |-- handoff_client.py     # Claim, prompt, complete, fail (Drupal + console)
+|   `-- __main__.py           # `python -m src.handoff` - what /ddccs-inbox runs
+|
 |-- relations/          # Story-arc relationship suggestion
 |   |-- relation_types.py     # CharacterDigest + RelationSuggestion
 |   `-- relation_suggester.py # Per-subject prompting, parsing, and merge
@@ -553,6 +557,33 @@ python3 run_sidecar.py
 ```
 
 See [sidecar/README.md](sidecar/README.md).
+
+### Agent hand-off (`src/handoff/`)
+
+The console can hand a job to an agent CLI instead of the local models (the
+"Write with ..." switch, `GATSBY_AGENT_HANDOFF=true`). The job waits on
+Drupal's `dnd_handoff` queue; the agent works it with this CLI, following the
+agent-neutral `docs/HANDOFF_WORKER.md` (in Claude Code, the only agent tested
+so far, the `/ddccs-inbox` skill points at that guide):
+
+```bash
+python -m src.handoff list                    # open hand-off jobs
+python -m src.handoff claim <id>              # claim; prints the prompt as JSON
+python -m src.handoff complete <id> --text-file <path> [--message <text>]
+python -m src.handoff fail <id> --reason <text>
+```
+
+`claim` builds the prompt before claiming, so an unreachable console leaves the
+job queued rather than claimed and stranded. The prompt comes from the
+console's `api/handoff-prompt` - the same builder the local runner uses - and
+`complete` stores the job type's own result shape plus the text, so the console
+reviews a hand-off exactly like a local result. Every call raises instead of
+degrading: the agent acts on what these return.
+
+Run from a shell that `start.sh` / `start.ps1` did not set up, the CLI loads
+the project `.env` itself and, if `MKCERT_CA` is unset, asks `mkcert -CAROOT`
+for the CA that signs the DDEV certificate. It needs `GATSBY_HOST` and
+`GATSBY_PORT` to reach the console.
 
 ### Index and Drupal utilities
 

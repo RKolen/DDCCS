@@ -33,6 +33,11 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
       data_type: "string",
       label: new TranslatableMarkup("Job id"),
     ),
+    "runner" => new ContextDefinition(
+      data_type: "string",
+      label: new TranslatableMarkup("Runner to move the job to"),
+      required: FALSE,
+    ),
   ],
 )]
 final class RequeueAiJob extends DataProducerPluginBase implements ContainerFactoryPluginInterface {
@@ -73,15 +78,23 @@ final class RequeueAiJob extends DataProducerPluginBase implements ContainerFact
    *
    * @param string $id
    *   The job id.
+   * @param string|null $runner
+   *   The runner to move the job to ("local" or "agent"), or NULL to keep it.
    *
    * @return array<string, mixed>
    *   The requeued job record.
    *
    * @throws \GraphQL\Error\UserError
-   *   When no such job exists.
+   *   When no such job exists or the runner is unknown.
    */
-  public function resolve(string $id): array {
-    $job = $this->jobQueue->requeue(trim($id));
+  public function resolve(string $id, ?string $runner = NULL): array {
+    $runner = trim((string) $runner);
+    try {
+      $job = $this->jobQueue->requeue(trim($id), NULL, $runner === '' ? NULL : $runner);
+    }
+    catch (\InvalidArgumentException $e) {
+      throw new UserError($e->getMessage());
+    }
     if ($job === NULL) {
       throw new UserError(sprintf('No job found with id %s.', trim($id)));
     }

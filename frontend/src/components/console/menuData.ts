@@ -107,6 +107,17 @@ export interface ActivityItem {
    * running and will not finish on its own, so the row offers a requeue.
    */
   stalled?: boolean;
+  /**
+   * True for a job handed off to the agent that has not finished yet, where
+   * the agent has an open link. The row offers to open the agent on it, which
+   * is the way back to it after the screen that started it has been left.
+   */
+  handoffOpen?: boolean;
+  /**
+   * True for a failed agent hand-off. The row offers to run it on the local
+   * models instead, which moves the job to the local queue.
+   */
+  retryLocally?: boolean;
 }
 
 /**

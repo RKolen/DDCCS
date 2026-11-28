@@ -49,6 +49,7 @@ Anything the old CLI did is now reachable from the frontend — see the
 | [src/README.md](src/README.md) | Python engine package structure and commands |
 | [src/sidecar/README.md](src/sidecar/README.md) | The FastAPI search/spotlight sidecar |
 | [docs/DRUPAL.md](docs/DRUPAL.md) | Drupal content types, GraphQL exposure, sync flow |
+| [docs/HANDOFF_WORKER.md](docs/HANDOFF_WORKER.md) | Steps an agent CLI follows to work a job handed off from the console |
 | [drupal-cms/AGENTS.md](drupal-cms/AGENTS.md) | Drupal/DDEV/PHP rules and the source-of-truth policy |
 | [AGENTS.md](AGENTS.md) | Project-wide engineering standards (Python, tests, conventions) |
 | [tests/README.md](tests/README.md) | Test suite |
@@ -127,6 +128,32 @@ host, tracked in the console's activity rail — start several and walk away. Wh
 a job generates is never applied behind your back: the activity row links back
 to the screen where you accept or discard the result.
 
+### Local or an agent
+
+Local-first is the default and stays the default: every model runs on this
+machine and nothing leaves it. On a machine where you opt in
+(`GATSBY_AGENT_HANDOFF=true`), a **Write with ...** switch lets a job be
+**handed off to an agent CLI** running on your own plan instead.
+
+This is a workflow you drive, not a cloud backend. The console queues the job
+and gives you the command that works it (and, if the agent has one, opens it
+with the command typed in); nothing happens until you start it. The agent works
+the job from the same prompt the local model would get and hands the result
+back to the console's usual review screen. The app holds no API key and does
+not turn a subscription into API access.
+
+Which agent is a per-machine setting: its name, the command that works a job,
+and the link that opens it (`GATSBY_AGENT_NAME`, `GATSBY_AGENT_COMMAND`,
+`GATSBY_AGENT_OPEN_URL`). The steps are in an agent-neutral guide,
+[docs/HANDOFF_WORKER.md](docs/HANDOFF_WORKER.md). **Only Claude Code has been
+tested**; another agent CLI that can run shell commands should work with small
+changes.
+
+Both runners share one job system: the same queue entity, payload, result
+shape, and review flow, and a failed hand-off can be retried on the local
+models with one click. Story generation is wired through it today; see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (channel 5).
+
 ### What it looks like
 
 Characters in the console, with portraits generated locally through ComfyUI:
@@ -173,6 +200,12 @@ Optional, per feature:
 - **ComfyUI** — portrait generation, installed at `COMFYUI_DIR` in its own venv
   with a Stable Diffusion checkpoint. Off unless `COMFYUI_ENABLED=true`; the
   console shows the reason rather than breaking when it is missing.
+- **An agent CLI on a plan that includes it** — only for handing jobs off to
+  an agent ([Local or an agent](#local-or-an-agent)). Tested with **Claude
+  Code** (with a Claude plan that includes it; the VS Code extension adds a
+  one-click open link); other agent CLIs should work with small changes. Off
+  unless `GATSBY_AGENT_HANDOFF=true` is set in `frontend/.env.development`;
+  without it every job runs on the local models and no agent is needed.
 
 Two features do assume **Ollama's native API** rather than the OpenAI-compatible
 one: image-to-prompt vision (`/api/generate` with a `num_ctx` cap) and unloading

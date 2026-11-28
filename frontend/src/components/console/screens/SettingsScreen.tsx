@@ -13,6 +13,7 @@
 
 import * as React from 'react';
 import type { ScreenProps } from '../ScreenRouter';
+import { AGENT_NAME, HANDOFF_AVAILABLE, useRunner } from '../../../utils/handoff';
 
 /* ── Env var defaults ── */
 const envAiModel = process.env.GATSBY_AI_MODEL ?? '';
@@ -24,17 +25,56 @@ const envRagRulesUrl = process.env.GATSBY_RAG_RULES_URL ?? '';
 const envDrupalUrl = process.env.GATSBY_DRUPAL_BASE_URL ?? '';
 
 /* ── Toggle atom (local) ── */
-function Toggle({ defaultOn = false }: { defaultOn?: boolean }): React.ReactElement {
-  const [on, setOn] = React.useState(defaultOn);
+interface ToggleProps {
+  /** Initial state when the toggle manages itself. */
+  defaultOn?: boolean;
+  /** Current state when the caller manages it. */
+  on?: boolean;
+  /** Called with the new state when the caller manages it. */
+  onChange?: (on: boolean) => void;
+}
+
+function Toggle({ defaultOn = false, on: controlled, onChange }: ToggleProps): React.ReactElement {
+  const [own, setOwn] = React.useState(defaultOn);
+  const on = controlled ?? own;
+  const flip = (): void => {
+    if (onChange) onChange(!on);
+    else setOwn(v => !v);
+  };
   return (
     <button
       type="button"
       className={`toggle${on ? ' on' : ''}`}
-      onClick={() => setOn(v => !v)}
+      onClick={flip}
       aria-pressed={on}
     >
       <span className="toggle-knob" />
     </button>
+  );
+}
+
+/**
+ * The "Write with <agent>" switch.
+ *
+ * On, new story jobs are handed off to the agent (tested with Claude Code)
+ * instead of running on the local models. Only rendered where
+ * GATSBY_AGENT_HANDOFF=true.
+ */
+function HandoffToggleRow(): React.ReactElement {
+  const [runner, setRunner] = useRunner();
+  return (
+    <label className="form-row toggle-row">
+      <span>Write with {AGENT_NAME}</span>
+      <Toggle
+        on={runner === 'agent'}
+        onChange={on => { setRunner(on ? 'agent' : 'local'); }}
+      />
+      <small>
+        Hands story generation to {AGENT_NAME} on this machine, on your own plan. The console
+        opens VS Code with the command ready; press Enter there. Off, everything runs on the
+        local models.
+      </small>
+    </label>
   );
 }
 
@@ -49,6 +89,7 @@ function EnvNote({ variable }: { variable: string }): React.ReactElement {
 }
 
 function CurrentConfigPane(): React.ReactElement {
+  const [runner] = useRunner();
   const missing = (v: string): React.ReactElement => (
     <em style={{ color: 'var(--ink-faint)' }}>(not set)</em>
   );
@@ -68,6 +109,12 @@ function CurrentConfigPane(): React.ReactElement {
           <dd>{Number.isNaN(envAiMaxTokens) ? '—' : envAiMaxTokens.toLocaleString()}</dd>
           <dt>Enabled</dt>
           <dd className="ok">yes</dd>
+          {HANDOFF_AVAILABLE && (
+            <>
+              <dt>Stories run on</dt>
+              <dd>{runner === 'agent' ? `${AGENT_NAME} (hand-off)` : 'Local models'}</dd>
+            </>
+          )}
         </dl>
       </div>
       <div className="config-group">
@@ -144,6 +191,7 @@ function AIConfigPane(): React.ReactElement {
           <span>Enabled</span>
           <Toggle defaultOn={true} />
         </label>
+        {HANDOFF_AVAILABLE && <HandoffToggleRow />}
       </div>
     </div>
   );

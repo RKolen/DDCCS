@@ -8,16 +8,22 @@ import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
  * cron does this automatically once a lease expires; this is the operator's
  * manual trigger from the activity drawer, and it does not count against the
  * automatic retry budget.
+ *
+ * An optional `runner` ("local" or "agent") moves the job to that runner's
+ * queue as it is requeued - how a failed agent hand-off is retried locally.
  */
 
 interface RequeueBody {
   /** The job id to requeue. */
   id: string;
+  /** Move the job to this runner; omit to keep it where it is. */
+  runner?: string;
 }
 
 interface AiJob {
   id:        string;
   type:      string;
+  runner:    string | null;
   state:     string;
   label:     string;
   message:   string | null;
@@ -34,9 +40,9 @@ interface GraphQlResponse {
 }
 
 const REQUEUE_MUTATION = `
-  mutation RequeueAiJob($id: String!) {
-    requeueAiJob(id: $id) {
-      id type state label message result subjectId stalled created processed
+  mutation RequeueAiJob($id: String!, $runner: String) {
+    requeueAiJob(id: $id, runner: $runner) {
+      id type runner state label message result subjectId stalled created processed
     }
   }
 `;
@@ -78,7 +84,7 @@ export default async function handler(
       },
       body: JSON.stringify({
         query:     REQUEUE_MUTATION,
-        variables: { id: body.id.trim() },
+        variables: { id: body.id.trim(), runner: body.runner?.trim() || null },
       }),
     });
   } catch (err) {

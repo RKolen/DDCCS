@@ -12,6 +12,7 @@
 
 import * as React from 'react';
 import { GlobalTopbar } from './GlobalTopbar';
+import { HandoffBanner } from './HandoffBanner';
 import { TopbarContext } from './TopbarContext';
 import { ActivityProvider, useActivity } from './ActivityContext';
 import { ActivityDrawer } from '../console/atoms';
@@ -127,6 +128,7 @@ export function GlobalLayout({ children, location }: GlobalLayoutProps): React.R
       <ActivityProvider>
         <div className="global-layout">
           <GlobalTopbar location={location} />
+          <HandoffBanner />
           <div className="global-shell">
             <div className="global-content">
               {children}

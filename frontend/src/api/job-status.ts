@@ -14,6 +14,7 @@ import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
 interface AiJob {
   id:        string;
   type:      string;
+  runner:    string | null;
   state:     string;
   label:     string;
   message:   string | null;
@@ -29,7 +30,7 @@ interface GraphQlResponse {
   errors?: Array<{ message: string }>;
 }
 
-const JOB_FIELDS = 'id type state label message result subjectId stalled created processed';
+const JOB_FIELDS = 'id type runner state label message result subjectId stalled created processed';
 
 const JOB_QUERY = `query AiJob($id: String!) { aiJob(id: $id) { ${JOB_FIELDS} } }`;
 

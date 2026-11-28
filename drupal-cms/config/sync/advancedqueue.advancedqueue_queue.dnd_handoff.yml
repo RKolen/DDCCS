@@ -1,0 +1,17 @@
+uuid: 32971afc-8fc4-44ad-9cd0-d54422b0d469
+langcode: en
+status: true
+dependencies: {  }
+id: dnd_handoff
+label: 'D&D agent hand-off jobs'
+backend: database
+backend_configuration:
+  lease_time: 14400
+processor: daemon
+processing_time: 0
+locked: true
+stop_when_empty: false
+threshold:
+  type: 0
+  limit: 0
+  state: all

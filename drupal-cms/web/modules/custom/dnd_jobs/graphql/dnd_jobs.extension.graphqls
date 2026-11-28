@@ -1,18 +1,30 @@
 """
-A queued heavy-AI job. Jobs run one at a time on the host, so the console can
-start several and navigate away; poll aiJob/aiJobs to follow them.
+A queued heavy-AI job. Local jobs run one at a time on the host; hand-off jobs
+wait for the agent. Either way the console can start several and navigate
+away; poll aiJob/aiJobs to follow them.
 """
 type AiJob {
   "The job id, used to poll this job."
   id: String!
   "The job type plugin id (e.g. dnd_portrait)."
   type: String!
+  """
+  Who runs the job: "local" (the host job loop, on local models) or "agent"
+  (handed off to an agent CLI on the operator's machine, such as Claude Code).
+  """
+  runner: String!
   "One of: queued, processing, success, failure."
   state: String!
   "Human-readable name for the activity bar (e.g. 'Portrait: Aragorn')."
   label: String!
   "The processor's message: a summary on success, the reason on failure."
   message: String
+  """
+  JSON-encoded request the job was queued with: its payload, without the label
+  and without any result. A hand-off job is run outside Drupal, so this is what
+  the agent works from.
+  """
+  request: String
   """
   JSON-encoded result values produced by a finished job (e.g. imageUrl).
   A reviewable result carries a "review" key: pending until the operator has
@@ -63,6 +75,11 @@ extend type Mutation {
     payload: String!
     "Display name for the activity bar."
     label: String!
+    """
+    Who runs the job: "local" (default) or "agent". An "agent" job waits on the
+    hand-off queue, which nothing in Drupal processes, until the agent claims it.
+    """
+    runner: String
   ): AiJob
 
   """
@@ -93,6 +110,46 @@ extend type Mutation {
   requeueAiJob(
     "The job id to requeue."
     id: String!
+    """
+    Move the job to this runner ("local" or "agent") as it is requeued - how a
+    failed hand-off is retried locally. Omit to keep the job's runner.
+    """
+    runner: String
+  ): AiJob
+
+  """
+  Claim a waiting hand-off job for the agent. Only a queued job on the
+  hand-off queue can be claimed, so two sessions cannot both take one job. The
+  claim holds the hand-off queue's lease while the work is done interactively.
+  """
+  claimHandoffJob(
+    "The id of the hand-off job to claim."
+    id: String!
+  ): AiJob
+
+  """
+  Finish a claimed hand-off job with what the agent produced. The result is
+  stored where the job type's own processor stores it, so the console reviews
+  it through the same screens as a local result.
+  """
+  completeHandoffJob(
+    "The id of the claimed hand-off job."
+    id: String!
+    "JSON-encoded result object, in the job type's own result shape."
+    result: String!
+    "Summary shown in the activity bar."
+    message: String
+  ): AiJob
+
+  """
+  Fail a claimed hand-off job, with the reason shown in the activity bar. The
+  job can then be requeued, on either runner.
+  """
+  failHandoffJob(
+    "The id of the claimed hand-off job."
+    id: String!
+    "Why the work could not be finished."
+    reason: String!
   ): AiJob
 
   """

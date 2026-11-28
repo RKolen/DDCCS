@@ -16,6 +16,7 @@ import {
   useJobActivity, jobResult, requeueJob, clearFinishedJobs, JOB_TYPES,
 } from '../../utils/aiJobs';
 import type { AiJob } from '../../utils/aiJobs';
+import { AGENT_NAME, HANDOFF_CAN_OPEN } from '../../utils/handoff';
 import type { PortraitJobResult } from '../../utils/portraitProfile';
 import type { StoryIllustrationJobResult } from '../../utils/storyImage';
 import type { ActivityItem, ActivityTarget } from '../console/menuData';
@@ -150,13 +151,18 @@ function jobToActivityItem(
         ? STORY_IMAGE_TARGET
         : undefined;
 
+  const handedOff = job.runner === 'agent';
+  const handoffOpen = HANDOFF_CAN_OPEN && handedOff
+    && (job.state === 'queued' || job.state === 'processing');
+  const retryLocally = handedOff && job.state === 'failure';
+
   const detail = needsReview
     ? 'Rendered - not attached until you accept it'
-    : stalled
+    : stalled && !handedOff
       ? 'Stalled - the host stopped responding; requeue to run it again'
-      : job.state === 'queued'
+      : handoffDetail(job) ?? (job.state === 'queued'
         ? 'Waiting for the host queue'
-        : job.message ?? (job.state === 'processing' ? 'Running on the host' : '');
+        : job.message ?? (job.state === 'processing' ? 'Running on the host' : ''));
 
   return {
     kind: 'ai',
@@ -169,7 +175,26 @@ function jobToActivityItem(
     subjectId: subject ?? undefined,
     needsReview,
     stalled,
+    handoffOpen,
+    retryLocally,
   };
+}
+
+/**
+ * Describe a hand-off job that has not finished yet.
+ *
+ * A hand-off waits on the agent rather than on the host, so the host wording
+ * ("waiting for the host queue") would point at the wrong place.
+ *
+ * @param job The job as the queue reports it.
+ * @returns The row detail, or null when the job is not an open hand-off.
+ */
+function handoffDetail(job: AiJob): string | null {
+  if (job.runner !== 'agent') return null;
+  if (job.state === 'queued') return `Waiting for ${AGENT_NAME} to start it`;
+  if (job.state === 'processing') return `${AGENT_NAME} is working on it`;
+  if (job.state === 'failure') return `${AGENT_NAME}: ${job.message ?? 'failed'}`;
+  return null;
 }
 
 /**
@@ -231,10 +256,11 @@ export function ActivityProvider(
   }, [console_]);
 
   /* Put a stalled job back on the queue, then re-read so the row updates now
-     rather than on the next tick. */
+     rather than on the next tick. A failed hand-off is retried on the local
+     models, which moves it to the local queue. */
   const requeueRow = React.useCallback((item: ActivityItem): void => {
     if (item.jobId == null) return;
-    void requeueJob(item.jobId)
+    void requeueJob(item.jobId, item.retryLocally ? 'local' : undefined)
       .catch(() => {
         /* The refresh below re-reads the truth either way. */
       })

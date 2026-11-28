@@ -39,6 +39,7 @@ TEST_CATEGORIES = [
     "story_arcs",
     "story_images",
     "sidecar",
+    "handoff",
 ]
 
 

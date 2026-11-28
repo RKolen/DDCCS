@@ -356,6 +356,9 @@ src/
 |   |-- character_sheet.py
 |   |-- character_consistency.py
 |   |-- npc_constants.py
+|-- handoff/         # Console jobs handed off to an agent CLI
+|   |-- handoff_client.py # Claim, prompt, complete, fail
+|   |-- __main__.py       # `python -m src.handoff` (run by /ddccs-inbox)
 |-- relations/       # Story-arc relationship suggestion
 |   |-- relation_types.py     # CharacterDigest + RelationSuggestion
 |   |-- relation_suggester.py # Per-subject prompting, parsing, merge
@@ -786,6 +789,12 @@ python3 -m src.validation.dependency_declarations
 
 # Validate all game data
 python3 -m src.validation.validate_all
+
+# Work console jobs handed off to an agent (docs/HANDOFF_WORKER.md)
+python3 -m src.handoff list
+python3 -m src.handoff claim <id>
+python3 -m src.handoff complete <id> --text-file <path>
+python3 -m src.handoff fail <id> --reason <text>
 ```
 
 ### File Locations

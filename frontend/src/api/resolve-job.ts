@@ -25,6 +25,7 @@ interface ResolveBody {
 interface AiJob {
   id:        string;
   type:      string;
+  runner:    string | null;
   state:     string;
   label:     string;
   message:   string | null;
@@ -43,7 +44,7 @@ interface GraphQlResponse {
 const RESOLVE_MUTATION = `
   mutation ResolveAiJob($id: String!, $decision: String!) {
     resolveAiJob(id: $id, decision: $decision) {
-      id type state label message result subjectId stalled created processed
+      id type runner state label message result subjectId stalled created processed
     }
   }
 `;

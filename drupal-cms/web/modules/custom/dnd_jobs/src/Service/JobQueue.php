@@ -14,9 +14,19 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 /**
  * Enqueues and reads back the D&D AI jobs.
  *
- * Everything heavy goes through the single "dnd_ai" queue, which is what
- * serializes the work: one processor claims one job at a time, so two large
- * models are never resident at once on this CPU-only box.
+ * A job runs on one of two runners, and the queue it sits on is what decides
+ * which:
+ *
+ * - "local": the "dnd_ai" queue, drained one job at a time by the host job
+ *   loop, so two large models are never resident at once on a CPU-only box.
+ * - "agent": the "dnd_handoff" queue, which nothing in Drupal processes.
+ *   An agent CLI on the operator's machine (tested with Claude Code) claims
+ *   a job, does the work, and completes it through claimHandoff() /
+ *   completeHandoff().
+ *
+ * The payload is the same on both queues, which is what lets a job move
+ * between them. Everything the console sees - status, listing, review,
+ * clearing - covers both.
  *
  * Listing jobs is a direct table read because the Advanced Queue backends only
  * expose counting and single-job loading; the module's own admin views read the
@@ -25,9 +35,37 @@ use Drupal\Core\Entity\EntityTypeManagerInterface;
 final class JobQueue {
 
   /**
-   * The queue every heavy AI job is enqueued on.
+   * The queue the host job loop drains: the "local" runner.
    */
   public const QUEUE_ID = 'dnd_ai';
+
+  /**
+   * The queue the agent works from: the "agent" runner.
+   */
+  public const HANDOFF_QUEUE_ID = 'dnd_handoff';
+
+  /**
+   * The runner name for jobs the host job loop runs on local models.
+   */
+  public const RUNNER_LOCAL = 'local';
+
+  /**
+   * The runner name for jobs handed off to the agent.
+   */
+  public const RUNNER_AGENT = 'agent';
+
+  /**
+   * Which queue each runner's jobs sit on.
+   */
+  private const RUNNER_QUEUES = [
+    self::RUNNER_LOCAL => self::QUEUE_ID,
+    self::RUNNER_AGENT => self::HANDOFF_QUEUE_ID,
+  ];
+
+  /**
+   * Hand-off lease when the queue config does not set one: four hours.
+   */
+  private const DEFAULT_HANDOFF_LEASE = 14400;
 
   /**
    * The Advanced Queue job table.
@@ -69,24 +107,30 @@ final class JobQueue {
    * @param array<string, mixed> $payload
    *   The job payload. A "label" key is used as the job's display name in the
    *   console activity bar.
+   * @param string $runner
+   *   Who runs the job: "local" (the host job loop) or "agent" (a hand-off to
+   *   an agent CLI).
    *
    * @return array<string, mixed>
    *   The normalised job record, as returned by describe().
    *
    * @throws \Drupal\Component\Plugin\Exception\PluginException
    *   When the job type plugin is not registered.
+   * @throws \InvalidArgumentException
+   *   When the runner is not one of the known runners.
    * @throws \RuntimeException
    *   When the queue is missing or the job cannot be enqueued.
    */
-  public function enqueue(string $type, array $payload): array {
+  public function enqueue(string $type, array $payload, string $runner = self::RUNNER_LOCAL): array {
+    $queue_id = $this->queueIdFor($runner);
     $job = Job::create($type, $payload);
-    $this->queue()->enqueueJob($job);
+    $this->queue($queue_id)->enqueueJob($job);
 
-    return $this->describe($job);
+    return $this->describe($job, $runner);
   }
 
   /**
-   * Load a single job by id.
+   * Load a single job by id, from either runner's queue.
    *
    * @param string $job_id
    *   The job id.
@@ -95,14 +139,110 @@ final class JobQueue {
    *   The normalised job record, or NULL when no such job exists.
    */
   public function load(string $job_id): ?array {
-    $row = $this->database->select(self::TABLE, 'aq')
-      ->fields('aq')
-      ->condition('queue_id', self::QUEUE_ID)
-      ->condition('job_id', $job_id)
-      ->execute()
-      ?->fetchAssoc();
+    $row = $this->loadRow($job_id);
 
-    return is_array($row) ? $this->describeRow($row) : NULL;
+    return $row === NULL ? NULL : $this->describeRow($row);
+  }
+
+  /**
+   * Claim a waiting hand-off job for the agent.
+   *
+   * Only a queued job on the hand-off queue can be claimed, and the update is
+   * conditional on that state, so two agent sessions racing for the same
+   * job cannot both win: the second matches no row.
+   *
+   * @param string $job_id
+   *   The job id.
+   *
+   * @return array<string, mixed>|null
+   *   The claimed job record, or NULL when no queued hand-off job has that id.
+   */
+  public function claimHandoff(string $job_id): ?array {
+    $now = $this->time->getRequestTime();
+    $affected = $this->database->update(self::TABLE)
+      ->fields([
+        'state' => Job::STATE_PROCESSING,
+        'expires' => $now + $this->handoffLease(),
+        'processed' => 0,
+        'message' => '',
+      ])
+      ->condition('queue_id', self::HANDOFF_QUEUE_ID)
+      ->condition('job_id', $job_id)
+      ->condition('state', Job::STATE_QUEUED)
+      ->execute();
+
+    return $affected > 0 ? $this->load($job_id) : NULL;
+  }
+
+  /**
+   * Finish a claimed hand-off job with the result the agent produced.
+   *
+   * The result is stored exactly where a local job type stores its own, so the
+   * console reviews a hand-off result through the same screens. Only a job this
+   * session claimed - processing, on the hand-off queue - can be completed.
+   *
+   * @param string $job_id
+   *   The job id.
+   * @param array<string, mixed> $result
+   *   The result values, in the shape the job type's own process() stores.
+   * @param string $message
+   *   The success summary shown in the activity bar.
+   *
+   * @return array<string, mixed>|null
+   *   The completed job record, or NULL when no claimed hand-off job has that
+   *   id.
+   */
+  public function completeHandoff(string $job_id, array $result, string $message): ?array {
+    $row = $this->loadRow($job_id);
+    if (!$this->isClaimedHandoff($row)) {
+      return NULL;
+    }
+
+    $payload = json_decode((string) ($row['payload'] ?? ''), TRUE);
+    $payload = is_array($payload) ? $payload : [];
+    $payload['result'] = $result;
+
+    $this->database->update(self::TABLE)
+      ->fields([
+        'payload' => (string) json_encode($payload),
+        'state' => Job::STATE_SUCCESS,
+        'expires' => 0,
+        'processed' => $this->time->getRequestTime(),
+        'message' => $message,
+      ])
+      ->condition('queue_id', self::HANDOFF_QUEUE_ID)
+      ->condition('job_id', $job_id)
+      ->condition('state', Job::STATE_PROCESSING)
+      ->execute();
+
+    return $this->load($job_id);
+  }
+
+  /**
+   * Fail a claimed hand-off job, with the reason shown in the activity bar.
+   *
+   * @param string $job_id
+   *   The job id.
+   * @param string $reason
+   *   Why the work could not be finished.
+   *
+   * @return array<string, mixed>|null
+   *   The failed job record, or NULL when no claimed hand-off job has that id.
+   */
+  public function failHandoff(string $job_id, string $reason): ?array {
+    $affected = $this->database->update(self::TABLE)
+      ->fields([
+        'state' => Job::STATE_FAILURE,
+        'expires' => 0,
+        'processed' => $this->time->getRequestTime(),
+        'message' => $reason,
+      ])
+      ->condition('queue_id', self::HANDOFF_QUEUE_ID)
+      ->condition('job_id', $job_id)
+      ->condition('state', Job::STATE_PROCESSING)
+      ->execute();
+
+    return $affected > 0 ? $this->load($job_id) : NULL;
   }
 
   /**
@@ -117,6 +257,10 @@ final class JobQueue {
    * The payload is left alone, including any result from an earlier attempt:
    * the job type overwrites it when it next succeeds.
    *
+   * Passing a runner also moves the job to that runner's queue - how a failed
+   * hand-off is retried locally, or a local job handed to the agent. The
+   * payload is the same on both queues, so nothing else has to change.
+   *
    * @param string $job_id
    *   The job id.
    * @param int|null $attempts
@@ -124,11 +268,16 @@ final class JobQueue {
    *   MAX_STALL_RETRIES. NULL leaves the count alone, which is what an operator
    *   pressing Requeue gets: a deliberate retry is not the queue giving up on
    *   its own.
+   * @param string|null $runner
+   *   The runner to move the job to, or NULL to keep it where it is.
    *
    * @return array<string, mixed>|null
    *   The requeued job record, or NULL when no such job exists.
+   *
+   * @throws \InvalidArgumentException
+   *   When the runner is not one of the known runners.
    */
-  public function requeue(string $job_id, ?int $attempts = NULL): ?array {
+  public function requeue(string $job_id, ?int $attempts = NULL, ?string $runner = NULL): ?array {
     $fields = [
       'state' => Job::STATE_QUEUED,
       'available' => $this->time->getRequestTime(),
@@ -139,10 +288,13 @@ final class JobQueue {
     if ($attempts !== NULL) {
       $fields['num_retries'] = $attempts;
     }
+    if ($runner !== NULL) {
+      $fields['queue_id'] = $this->queueIdFor($runner);
+    }
 
     $affected = $this->database->update(self::TABLE)
       ->fields($fields)
-      ->condition('queue_id', self::QUEUE_ID)
+      ->condition('queue_id', array_values(self::RUNNER_QUEUES), 'IN')
       ->condition('job_id', $job_id)
       ->execute();
 
@@ -161,6 +313,11 @@ final class JobQueue {
    * Each recovery counts against MAX_STALL_RETRIES. Past that the job is failed
    * rather than requeued, because a job that always stalls would otherwise sit
    * at the head of this single-threaded queue and block every job behind it.
+   *
+   * Only the local queue is swept. A hand-off job is held by an agent session
+   * the operator started, not by a worker that can die mid-call, and
+   * requeueing it behind their back would let a second session claim work
+   * still in hand.
    *
    * @return array{requeued: string[], failed: string[]}
    *   The ids given another attempt, and the ids failed for good.
@@ -261,7 +418,7 @@ final class JobQueue {
 
     $rows = $this->database->select(self::TABLE, 'aq')
       ->fields('aq', ['job_id', 'payload', 'state'])
-      ->condition('queue_id', self::QUEUE_ID)
+      ->condition('queue_id', array_values(self::RUNNER_QUEUES), 'IN')
       ->condition('state', $wanted, 'IN')
       ->execute()
       ?->fetchAll(FetchAs::Associative) ?? [];
@@ -281,7 +438,7 @@ final class JobQueue {
     $cleared = 0;
     if ($deletable !== []) {
       $cleared = (int) $this->database->delete(self::TABLE)
-        ->condition('queue_id', self::QUEUE_ID)
+        ->condition('queue_id', array_values(self::RUNNER_QUEUES), 'IN')
         ->condition('job_id', $deletable, 'IN')
         ->execute();
     }
@@ -331,13 +488,8 @@ final class JobQueue {
    *   The updated job record, or NULL when no such job exists.
    */
   public function updateResult(string $job_id, array $changes): ?array {
-    $row = $this->database->select(self::TABLE, 'aq')
-      ->fields('aq', ['payload'])
-      ->condition('queue_id', self::QUEUE_ID)
-      ->condition('job_id', $job_id)
-      ->execute()
-      ?->fetchAssoc();
-    if (!is_array($row)) {
+    $row = $this->loadRow($job_id);
+    if ($row === NULL) {
       return NULL;
     }
 
@@ -348,7 +500,7 @@ final class JobQueue {
 
     $this->database->update(self::TABLE)
       ->fields(['payload' => (string) json_encode($payload)])
-      ->condition('queue_id', self::QUEUE_ID)
+      ->condition('queue_id', array_values(self::RUNNER_QUEUES), 'IN')
       ->condition('job_id', $job_id)
       ->execute();
 
@@ -369,7 +521,7 @@ final class JobQueue {
   public function list(array $states, int $limit): array {
     $query = $this->database->select(self::TABLE, 'aq')
       ->fields('aq')
-      ->condition('queue_id', self::QUEUE_ID)
+      ->condition('queue_id', array_values(self::RUNNER_QUEUES), 'IN')
       ->orderBy('job_id', 'DESC')
       ->range(0, max(1, $limit));
     if ($states !== []) {
@@ -382,7 +534,110 @@ final class JobQueue {
   }
 
   /**
-   * Load the queue entity every job is enqueued on.
+   * Read a job's raw row from either runner's queue.
+   *
+   * @param string $job_id
+   *   The job id.
+   *
+   * @return array<string, mixed>|null
+   *   The raw row, or NULL when no such job exists.
+   */
+  private function loadRow(string $job_id): ?array {
+    $row = $this->database->select(self::TABLE, 'aq')
+      ->fields('aq')
+      ->condition('queue_id', array_values(self::RUNNER_QUEUES), 'IN')
+      ->condition('job_id', $job_id)
+      ->execute()
+      ?->fetchAssoc();
+
+    return is_array($row) ? $row : NULL;
+  }
+
+  /**
+   * Decide whether a row is a hand-off job a session has claimed.
+   *
+   * @param array<string, mixed>|null $row
+   *   The raw row, or NULL.
+   *
+   * @return bool
+   *   TRUE when the row is on the hand-off queue and in processing.
+   *
+   * @phpstan-assert-if-true array<string, mixed> $row
+   */
+  private function isClaimedHandoff(?array $row): bool {
+    return $row !== NULL
+      && ($row['queue_id'] ?? NULL) === self::HANDOFF_QUEUE_ID
+      && ($row['state'] ?? NULL) === Job::STATE_PROCESSING;
+  }
+
+  /**
+   * Map a runner name to the queue its jobs sit on.
+   *
+   * @param string $runner
+   *   The runner: "local" or "agent".
+   *
+   * @return string
+   *   The queue id.
+   *
+   * @throws \InvalidArgumentException
+   *   When the runner is not one of the known runners.
+   */
+  private function queueIdFor(string $runner): string {
+    $queue_id = self::RUNNER_QUEUES[$runner] ?? NULL;
+    if ($queue_id === NULL) {
+      throw new \InvalidArgumentException(sprintf(
+        'Unknown runner "%s"; expected one of: %s.',
+        $runner,
+        implode(', ', array_keys(self::RUNNER_QUEUES)),
+      ));
+    }
+
+    return $queue_id;
+  }
+
+  /**
+   * Map a queue id back to the runner that works it.
+   *
+   * @param string $queue_id
+   *   The queue id.
+   *
+   * @return string
+   *   The runner name; "local" for any queue that is not the hand-off queue.
+   */
+  private function runnerFor(string $queue_id): string {
+    $runner = array_search($queue_id, self::RUNNER_QUEUES, TRUE);
+
+    return is_string($runner) ? $runner : self::RUNNER_LOCAL;
+  }
+
+  /**
+   * How long a hand-off claim holds before it reads as stalled.
+   *
+   * Taken from the hand-off queue's own config, so the lease is set in one
+   * place for whoever reads it.
+   *
+   * @return int
+   *   The lease in seconds.
+   */
+  private function handoffLease(): int {
+    $queue = $this->entityTypeManager
+      ->getStorage('advancedqueue_queue')
+      ->load(self::HANDOFF_QUEUE_ID);
+    if (!$queue instanceof QueueInterface) {
+      return self::DEFAULT_HANDOFF_LEASE;
+    }
+    // Read through the backend plugin: its configuration is typed as an
+    // array, and it fills in the backend's default lease when none is set.
+    $lease = (int) ($queue->getBackend()->getConfiguration()['lease_time'] ?? 0);
+
+    return $lease > 0 ? $lease : self::DEFAULT_HANDOFF_LEASE;
+  }
+
+  /**
+   * Load a queue entity jobs are enqueued on.
+   *
+   * @param string $queue_id
+   *   The queue id.
    *
    * @return \Drupal\advancedqueue\Entity\QueueInterface
    *   The queue.
@@ -390,12 +645,12 @@ final class JobQueue {
    * @throws \RuntimeException
    *   When the queue config entity is missing (module config not imported).
    */
-  private function queue(): QueueInterface {
+  private function queue(string $queue_id): QueueInterface {
     $queue = $this->entityTypeManager
       ->getStorage('advancedqueue_queue')
-      ->load(self::QUEUE_ID);
+      ->load($queue_id);
     if (!$queue instanceof QueueInterface) {
-      throw new \RuntimeException(sprintf('The "%s" queue does not exist.', self::QUEUE_ID));
+      throw new \RuntimeException(sprintf('The "%s" queue does not exist.', $queue_id));
     }
     return $queue;
   }
@@ -405,19 +660,23 @@ final class JobQueue {
    *
    * @param \Drupal\advancedqueue\Job $job
    *   The job.
+   * @param string $runner
+   *   The runner the job was enqueued for.
    *
    * @return array<string, mixed>
    *   The normalised job record.
    */
-  private function describe(Job $job): array {
+  private function describe(Job $job, string $runner): array {
     $payload = $job->getPayload();
 
     return [
       'id' => (string) $job->getId(),
       'type' => $job->getType(),
+      'runner' => $runner,
       'state' => $job->getState(),
       'label' => is_string($payload['label'] ?? NULL) ? $payload['label'] : $job->getType(),
       'message' => $job->getMessage(),
+      'request' => $this->encodeRequest($payload),
       'result' => $this->encodeResult($payload),
       'subjectId' => $this->subjectId($payload),
       'stalled' => FALSE,
@@ -442,9 +701,11 @@ final class JobQueue {
     return [
       'id' => (string) ($row['job_id'] ?? ''),
       'type' => (string) ($row['type'] ?? ''),
+      'runner' => $this->runnerFor((string) ($row['queue_id'] ?? '')),
       'state' => (string) ($row['state'] ?? ''),
       'label' => is_string($payload['label'] ?? NULL) ? $payload['label'] : (string) ($row['type'] ?? ''),
       'message' => $row['message'] === NULL ? NULL : (string) $row['message'],
+      'request' => $this->encodeRequest($payload),
       'result' => $this->encodeResult($payload),
       'subjectId' => $this->subjectId($payload),
       'stalled' => $this->isStalled($row),
@@ -506,6 +767,27 @@ final class JobQueue {
     }
 
     return NULL;
+  }
+
+  /**
+   * Encode what the job was asked to do, for whoever runs it.
+   *
+   * A local job type reads its payload inside PHP. A hand-off job is run by
+   * the agent, outside Drupal, so the same request has to travel: this is
+   * the payload as the console enqueued it, without the result written back
+   * onto it and without the display label.
+   *
+   * @param array<string, mixed> $payload
+   *   The job payload.
+   *
+   * @return string|null
+   *   The JSON-encoded request, or NULL when it cannot be encoded.
+   */
+  private function encodeRequest(array $payload): ?string {
+    unset($payload['result'], $payload['label']);
+    $encoded = json_encode((object) $payload);
+
+    return $encoded === FALSE ? NULL : $encoded;
   }
 
   /**

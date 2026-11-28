@@ -17,6 +17,11 @@ import type { ScreenProps } from '../ScreenRouter';
 import { Icon, AiTag, SlowTag, Spinner } from '../atoms';
 import { useConsoleData } from '../ConsoleContext';
 import type { ConsoleData } from '../ConsoleContext';
+import { enqueueJob, jobResult, useJobPolling, JOB_TYPES } from '../../../utils/aiJobs';
+import type { AiJob, JobState } from '../../../utils/aiJobs';
+import {
+  AGENT_NAME, HANDOFF_CAN_OPEN, handoffCommand, openHandoff, useRunner,
+} from '../../../utils/handoff';
 
 /* ─────────────────────────────────────────────────────────────
    Types
@@ -422,6 +427,14 @@ const ACTION_PRESETS: Record<string, ActionPreset> = {
 
 type RunPhase = 'setup' | 'running' | 'done';
 
+/** A story handed off to the agent, while the console waits for it. */
+interface HandoffRun {
+  /** The hand-off job id. */
+  jobId: string;
+  /** The job's state as last polled: queued until the agent claims it. */
+  state: JobState;
+}
+
 interface AiRunState {
   phase: RunPhase;
   streamed: string;
@@ -431,9 +444,90 @@ interface AiRunState {
   tokensPerSec: number;
   events: EventEntry[];
   errorMsg: string | null;
+  /** Set while a hand-off to the agent is in flight; null otherwise. */
+  handoff: HandoffRun | null;
+  /** True when Run will hand the story off instead of streaming it locally. */
+  handsOff: boolean;
   start: () => void;
   cancel: () => void;
   reset: () => void;
+}
+
+/** What one story run asks for, the same whichever runner writes it. */
+interface StoryRequest {
+  body: {
+    campaignName: string;
+    campaignId: string;
+    beats: string;
+    length: string;
+    pov: string;
+    storyNumber: number;
+    partyNames: string[];
+    partyMembers: PartyMember[];
+    location: string;
+    recentStoryTitles: string[];
+  };
+  /** Upper bound on the story's length in characters, for the progress bar. */
+  maxChars: number;
+}
+
+/**
+ * Build the story request from the form and the console data.
+ *
+ * Shared by the local stream and the agent hand-off, so both runners are
+ * asked for exactly the same story.
+ *
+ * @param fv The form values.
+ * @param cd The console data.
+ * @returns The request body and its expected length.
+ */
+function buildStoryRequest(fv: Record<string, string>, cd: ConsoleData): StoryRequest {
+  const campaignName = fv.series || cd.campaigns[0]?.name || '';
+  const campaign = cd.campaigns.find(c => c.name === campaignName);
+  const partyIds = campaign?.currentPartyIds ?? [];
+  const allPartyChars = cd.characters.filter(c => partyIds.includes(c.id) && c.characterType !== false);
+  const campaignStories = cd.stories.filter(s => s.campaign === campaignName);
+  const allNums = campaignStories.map(s => s.storyNumber ?? 0);
+  const nextNum = allNums.length > 0 ? Math.max(...allNums) + 1 : 1;
+
+  // Resolve spotlight selection — fall back to first 5 party chars when unset
+  const sv = parseSpotlight(fv.spotlight ?? '');
+  const spotlightNames = sv.fixed.length > 0 || sv.random !== null
+    ? [...sv.fixed, ...(sv.random !== null ? [sv.random] : [])]
+    : allPartyChars.slice(0, 5).map(c => c.title);
+
+  const spotlightChars = spotlightNames
+    .map(name => allPartyChars.find(c => c.title === name))
+    .filter((c): c is typeof allPartyChars[0] => c !== undefined);
+
+  const partyMembers: PartyMember[] = spotlightChars.map(c => ({
+    name:              c.title,
+    characterClass:    c.characterClass,
+    role:              c.role ?? null,
+    pronouns:          c.pronouns,
+    species:           c.species ?? null,
+    lineage:           c.lineage ?? null,
+    background:        c.background ?? null,
+    bonds:             c.bonds ?? [],
+    personalityTraits: c.personalityTraits ?? [],
+    majorPlotActions:  c.majorPlotActions ?? [],
+  }));
+
+  return {
+    body: {
+      campaignName,
+      campaignId: campaign?.id ?? '',
+      beats: fv.beats ?? '',
+      length: fv.length ?? 'Long (3000)',
+      pov: fv.pov ?? 'Omniscient',
+      storyNumber: nextNum,
+      partyNames: spotlightNames,
+      partyMembers,
+      location: fv.location ?? '',
+      recentStoryTitles: campaignStories.slice(-3).map(s => s.title),
+    },
+    maxChars: targetWords(fv.length) * 5,
+  };
 }
 
 function useAiRun(
@@ -455,8 +549,11 @@ function useAiRun(
   const [tokensPerSec, setTPS] = React.useState(0);
   const [events, setEvents] = React.useState<EventEntry[]>([]);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [handoffId, setHandoffId] = React.useState<string | null>(null);
   const timerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
+  const [runner] = useRunner();
+  const handsOff = isReal && runner === 'agent';
 
   const stopTimer = (): void => {
     if (timerRef.current !== null) {
@@ -469,8 +566,37 @@ function useAiRun(
 
   React.useEffect(() => stopTimer, []);
 
+  // A hand-off finishes when the agent completes or fails the job. The text
+  // then lands exactly where a local stream would have left it, so review and
+  // saving are the same screen either way.
+  const onHandoffFinish = React.useCallback((job: AiJob): void => {
+    stopTimer();
+    setHandoffId(null);
+    if (job.state === 'failure') {
+      setErrorMsg(`${AGENT_NAME} could not finish the story: ${job.message ?? 'no reason given'}`);
+      setPhase('setup');
+      return;
+    }
+    const text = jobResult<{ text?: string }>(job)?.text?.trim() ?? '';
+    if (text === '') {
+      setErrorMsg(`${AGENT_NAME} finished the job but returned no story text.`);
+      setPhase('setup');
+      return;
+    }
+    setStreamed(text);
+    setTokens(Math.floor(text.length / 4.5));
+    setProgress(1);
+    setPhase('done');
+  }, []);
+
+  const handoffJob = useJobPolling(handoffId, onHandoffFinish);
+  const handoff: HandoffRun | null = handoffId === null
+    ? null
+    : { jobId: handoffId, state: handoffJob?.state ?? 'queued' };
+
   const start = React.useCallback((): void => {
     stopTimer();
+    setHandoffId(null);
     setPhase('running');
     setStreamed('');
     setProgress(0);
@@ -480,44 +606,34 @@ function useAiRun(
     setEvents([]);
     setErrorMsg(null);
 
+    if (isReal && runner === 'agent') {
+      const t0 = Date.now();
+      const { body } = buildStoryRequest(formValuesRef.current, consoleDataRef.current);
+      timerRef.current = setInterval(() => {
+        setElapsed((Date.now() - t0) / 1000);
+      }, 100);
+
+      enqueueJob(
+        JOB_TYPES.story,
+        `Story: ${body.campaignName} #${body.storyNumber}`,
+        { story: body, campaignId: body.campaignId, storyNumber: body.storyNumber },
+        'agent',
+      ).then((job) => {
+        setHandoffId(job.id);
+        openHandoff(job.id);
+      }).catch((err: unknown) => {
+        stopTimer();
+        setErrorMsg(`Could not hand the story off: ${err instanceof Error ? err.message : String(err)}`);
+        setPhase('setup');
+      });
+      return;
+    }
+
     if (isReal) {
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       const t0 = Date.now();
-      const fv = formValuesRef.current;
-      const cd = consoleDataRef.current;
-
-      const campaignName = fv.series || cd.campaigns[0]?.name || '';
-      const campaign = cd.campaigns.find(c => c.name === campaignName);
-      const partyIds = campaign?.currentPartyIds ?? [];
-      const allPartyChars = cd.characters.filter(c => partyIds.includes(c.id) && c.characterType !== false);
-      const campaignStories = cd.stories.filter(s => s.campaign === campaignName);
-      const allNums = campaignStories.map(s => s.storyNumber ?? 0);
-      const nextNum = allNums.length > 0 ? Math.max(...allNums) + 1 : 1;
-      const maxChars = targetWords(fv.length) * 5;
-
-      // Resolve spotlight selection — fall back to first 5 party chars when unset
-      const sv = parseSpotlight(fv.spotlight ?? '');
-      const spotlightNames = sv.fixed.length > 0 || sv.random !== null
-        ? [...sv.fixed, ...(sv.random !== null ? [sv.random] : [])]
-        : allPartyChars.slice(0, 5).map(c => c.title);
-
-      const spotlightChars = spotlightNames
-        .map(name => allPartyChars.find(c => c.title === name))
-        .filter((c): c is typeof allPartyChars[0] => c !== undefined);
-
-      const partyMembers: PartyMember[] = spotlightChars.map(c => ({
-        name:              c.title,
-        characterClass:    c.characterClass,
-        role:              c.role ?? null,
-        pronouns:          c.pronouns,
-        species:           c.species ?? null,
-        lineage:           c.lineage ?? null,
-        background:        c.background ?? null,
-        bonds:             c.bonds ?? [],
-        personalityTraits: c.personalityTraits ?? [],
-        majorPlotActions:  c.majorPlotActions ?? [],
-      }));
+      const { body, maxChars } = buildStoryRequest(formValuesRef.current, consoleDataRef.current);
 
       const intervalId = setInterval(() => {
         setElapsed((Date.now() - t0) / 1000);
@@ -527,18 +643,7 @@ function useAiRun(
       fetch('/api/generate-story', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          campaignName,
-          campaignId: campaign?.id ?? '',
-          beats: fv.beats ?? '',
-          length: fv.length ?? 'Long (3000)',
-          pov: fv.pov ?? 'Omniscient',
-          storyNumber: nextNum,
-          partyNames: spotlightNames,
-          partyMembers,
-          location: fv.location ?? '',
-          recentStoryTitles: campaignStories.slice(-3).map(s => s.title),
-        }),
+        body: JSON.stringify(body),
         signal: ctrl.signal,
       }).then(async (res) => {
         if (!res.ok) {
@@ -640,10 +745,13 @@ function useAiRun(
         }
       }, tickMs);
     }
-  }, [isReal, formValuesRef, consoleDataRef, fullText, preset, totalDuration, tickMs]);
+  }, [isReal, runner, formValuesRef, consoleDataRef, fullText, preset, totalDuration, tickMs]);
 
+  // Cancelling a hand-off only stops this screen waiting. The job stays in the
+  // activity bar, where the agent can still finish it for later review.
   const cancel = React.useCallback((): void => {
     stopTimer();
+    setHandoffId(null);
     setPhase('setup');
     setStreamed('');
     setProgress(0);
@@ -655,12 +763,83 @@ function useAiRun(
 
   const reset = React.useCallback((): void => {
     stopTimer();
+    setHandoffId(null);
     setPhase('setup');
     setStreamed('');
     setErrorMsg(null);
   }, []);
 
-  return { phase, streamed, progress, elapsed, tokens, tokensPerSec, events, errorMsg, start, cancel, reset };
+  return {
+    phase, streamed, progress, elapsed, tokens, tokensPerSec, events, errorMsg,
+    handoff, handsOff, start, cancel, reset,
+  };
+}
+
+/**
+ * The status line over the result pane.
+ *
+ * @param run The run state.
+ * @returns What the run is doing, in words.
+ */
+function runStatusLabel(run: AiRunState): string {
+  if (run.handoff !== null) {
+    return run.handoff.state === 'processing' ? `${AGENT_NAME} working` : `Waiting for ${AGENT_NAME}`;
+  }
+  if (run.phase === 'running') return 'Streaming';
+  return run.phase === 'done' ? 'Complete' : 'Ready';
+}
+
+/* ─────────────────────────────────────────────────────────────
+   HandoffWaiting — shown while the agent works a hand-off
+───────────────────────────────────────────────────────────── */
+
+interface HandoffWaitingProps {
+  handoff: HandoffRun;
+}
+
+/**
+ * What the result pane shows while a story is with the agent.
+ *
+ * Where the agent has an open link (GATSBY_AGENT_OPEN_URL), the console
+ * opened it already; the command is always shown too, for agents without a
+ * link and for when the link does nothing (Claude Code's VS Code handler is
+ * not documented, so an update may change it).
+ */
+function HandoffWaiting({ handoff }: HandoffWaitingProps): React.ReactElement {
+  const command = handoffCommand(handoff.jobId);
+  const [copied, setCopied] = React.useState(false);
+  const copy = (): void => {
+    void navigator.clipboard.writeText(command).then(() => { setCopied(true); });
+  };
+  const working = handoff.state === 'processing';
+
+  return (
+    <div className="ai-result-empty">
+      <span className="glyph">{working ? <Spinner /> : <Icon name="sparkle" size={22} />}</span>
+      <h4>{working ? `${AGENT_NAME} is writing the story` : `Waiting for ${AGENT_NAME}`}</h4>
+      <p>
+        {working
+          ? `The story appears here as soon as ${AGENT_NAME} finishes. Nothing is saved until you accept it.`
+          : HANDOFF_CAN_OPEN
+            ? <>{AGENT_NAME} should have opened with the command ready. Press <b>Enter</b> there to start.</>
+            : <>Give {AGENT_NAME} this command to start.</>}
+      </p>
+      <p className="mono">{command}</p>
+      <p>
+        <button type="button" className="ghost-btn" onClick={copy}>
+          {copied ? 'Copied' : 'Copy command'}
+        </button>
+        {HANDOFF_CAN_OPEN && (
+          <>
+            {' '}
+            <button type="button" className="ghost-btn" onClick={() => { openHandoff(handoff.jobId); }}>
+              Open {AGENT_NAME} again
+            </button>
+          </>
+        )}
+      </p>
+    </div>
+  );
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -1083,7 +1262,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
   };
 
   const statusClass = run.phase === 'running' ? 'running' : run.phase === 'done' ? 'done' : 'idle';
-  const statusLabel = run.phase === 'running' ? 'Streaming' : run.phase === 'done' ? 'Complete' : 'Ready';
+  const statusLabel = runStatusLabel(run);
 
   return (
     <div className="screen-aiaction">
@@ -1137,7 +1316,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
           <div className="ai-form-foot">
             {run.phase === 'setup' && (
               <button type="button" className="ai-run-btn" onClick={run.start}>
-                <Icon name="sparkle" size={11} /> Run
+                <Icon name="sparkle" size={11} /> {run.handsOff ? `Hand off to ${AGENT_NAME}` : 'Run'}
               </button>
             )}
             {run.phase === 'running' && (
@@ -1193,6 +1372,8 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
                   </p>
                 </div>
               )
+            ) : run.handoff !== null ? (
+              <HandoffWaiting handoff={run.handoff} />
             ) : (
               <AiStreamBody text={run.streamed} caret={run.phase === 'running'} />
             )}
@@ -1462,12 +1643,19 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
                 )}
               </dl>
 
+              {run.errorMsg !== null && (
+                <div className="ai-result-error">
+                  <h4>Generation failed</h4>
+                  <p className="mono">{run.errorMsg}</p>
+                </div>
+              )}
+
               <div className="forge-launch">
                 <p className="ai-form-tip" style={{ margin: 0 }}>
                   The model is chosen automatically by task. Result is not saved until you accept it.
                 </p>
                 <button type="button" className="ai-run-btn" onClick={run.start}>
-                  <Icon name="sparkle" size={12} /> Forge
+                  <Icon name="sparkle" size={12} /> {run.handsOff ? `Hand off to ${AGENT_NAME}` : 'Forge'}
                 </button>
               </div>
             </div>
@@ -1476,7 +1664,9 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
           {run.phase === 'running' && (
             <div className="forge-stream">
               <div className="forge-stream-body">
-                <AiStreamBody text={run.streamed} caret />
+                {run.handoff !== null
+                  ? <HandoffWaiting handoff={run.handoff} />
+                  : <AiStreamBody text={run.streamed} caret />}
               </div>
               <aside className="forge-meter">
                 <h4>Live</h4>

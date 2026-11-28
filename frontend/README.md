@@ -280,10 +280,11 @@ Drupal credentials.
 | `portrait-prompt.ts` | POST | Sidecar (`/character/portrait/prompt`) | Build a portrait prompt from the profile, or (with `enhance`) enrich the edited text via the fast model; returns `{ positive, negative }` |
 | `describe-image.ts` | POST | Sidecar (`/character/describe-image`) | Image→prompt: run the local Ollama vision model (`IMAGE_TO_PROMPT_MODEL`) over an image URL, returns `{ positive }`. Slow on CPU |
 | `save-image-prompt.ts` | POST | Drupal (`updateCharacter`) | Persist a character's reusable image prompt (`field_image_prompt`) |
-| `enqueue-job.ts` | POST | Drupal (`enqueueAiJob`) | Queue a heavy AI job (`{ type, payload, label }`) and return its id immediately; nothing runs during the call |
+| `enqueue-job.ts` | POST | Drupal (`enqueueAiJob`) | Queue a heavy AI job (`{ type, payload, label, runner? }`) and return its id immediately; nothing runs during the call. `runner: "agent"` hands it to an agent CLI instead of the local job loop |
+| `handoff-prompt.ts` | POST | none (pure) | Build the prompt a handed-off job should be worked from (`{ type, request }` -> `{ prompt, targetWords, result }`), using the same helper as the local runner; called by `src/handoff/` from the agent. Story generation only for now |
 | `job-status.ts` | GET | Drupal (`aiJob` / `aiJobs`) | Poll one job (`?id=`) or list recent ones (`?states=queued,processing&limit=`) for the activity drawer |
 | `resolve-job.ts` | POST | Drupal (`resolveAiJob`) | Accept (`{ id, accepted: true }`) or discard a finished job's result. Accepting a portrait job is what points `field_image` at the render; discarding leaves the character alone and keeps the media in the library |
-| `requeue-job.ts` | POST | Drupal (`requeueAiJob`) | Put a stalled job back on the queue (`{ id }`); for a job whose worker died mid-run. Drupal cron does this automatically once a lease expires |
+| `requeue-job.ts` | POST | Drupal (`requeueAiJob`) | Put a stalled job back on the queue (`{ id, runner? }`); for a job whose worker died mid-run. Drupal cron does this automatically once a lease expires. With `runner` it also moves the job: **Retry locally** on a failed hand-off sends `runner: "local"` |
 | `clear-jobs.ts` | POST | Drupal (`clearAiJobs`) | Delete finished jobs, clearing the activity drawer (`{ states? }` -> `{ cleared, kept }`). Terminal states only; a result still awaiting a decision is kept back |
 | `run-arc-analysis.ts` | POST | own API routes + Drupal | Run a character's whole arc analysis server-side (chunk -> analyse -> persist -> synthesize); called by the queued `dnd_arc_analysis` job, which has no browser to loop in |
 | `generate-story-text.ts` | POST | Ollama-compatible LLM | Non-streaming twin of `generate-story.ts` (same prompt via `utils/storyPrompt.ts`), for the queued story job |
@@ -457,6 +458,43 @@ without a page load. `StatelyLedger` registers both through
 `useConsoleActivity()` while it is mounted; on any other page a row instead
 deep-links to `/?section=…&item=…&char=…`, which the console route resolves
 against its roster.
+
+#### Writing with an agent (hand-off)
+
+Where `GATSBY_AGENT_HANDOFF=true` is set in `.env.development`, Settings > AI
+shows a **Write with `<agent>`** switch (`src/utils/handoff.ts`; remembered per
+browser). While it is on, `HandoffBanner` shows under the topbar on every
+page, and the story screen's Run button reads **Hand off to `<agent>`**.
+
+The agent is described by three settings, so no vendor is named in the code
+(see `.env.example`):
+
+| Variable | Meaning | Claude Code (tested) |
+| -------- | ------- | -------------------- |
+| `GATSBY_AGENT_NAME` | Name shown in the console | `Claude` |
+| `GATSBY_AGENT_COMMAND` | Command that works one job; `{job}` is the id. Empty: an instruction to follow `docs/HANDOFF_WORKER.md` | `/ddccs-inbox {job}` |
+| `GATSBY_AGENT_OPEN_URL` | Link that opens the agent with the command filled in; `{prompt}` is the encoded command. Empty: the command is only shown to copy | `vscode://anthropic.claude-code/open?prompt={prompt}` |
+
+Only Claude Code has been tested; other agent CLIs should work with small
+changes.
+
+1. The story request - built by `buildStoryRequest()`, the same body the
+   local stream sends - is queued as a `dnd_story_generation` job with
+   `runner: "agent"`.
+2. The console opens the agent's link when one is set (for Claude Code: VS
+   Code, with the command typed in, nothing running until you press Enter) and
+   always shows the command to copy - the VS Code link is not part of the
+   extension's documentation.
+3. The agent works the job following `docs/HANDOFF_WORKER.md` (`src/handoff/`)
+   from the prompt `api/handoff-prompt.ts` builds, and completes the job.
+4. The screen's poll picks the text up and drops it into the same result view
+   a local stream fills, so **Accept & save** works exactly as before.
+
+Nothing works the job until you start the agent. Cancelling only stops the
+screen waiting; the job stays in the activity drawer, which offers **Open
+`<agent>`** while a hand-off is open (when the agent has a link) and **Retry
+locally** when one failed. A hand-off completed after you left the story
+screen has no screen to review it on yet - stay on the screen until it lands.
 
 #### Results are reviewed, never auto-applied
 
@@ -653,7 +691,10 @@ Two files load, root first:
 2. **`.env.development`** (this folder, gitignored — copy from `.env.example`):
    `SITE_URL`, `SITE_TITLE`, `GATSBY_DRUPAL_BASE_URL`, `GATSBY_AI_MODEL`,
    `GATSBY_AI_MODELS`, `GATSBY_AI_BASE_URL`, `GATSBY_AI_TEMPERATURE`,
-   `GATSBY_AI_MAX_TOKENS`, `GATSBY_RAG_WIKI_URL`, `GATSBY_RAG_RULES_URL`.
+   `GATSBY_AI_MAX_TOKENS`, `GATSBY_RAG_WIKI_URL`, `GATSBY_RAG_RULES_URL`,
+   and optionally `GATSBY_AGENT_HANDOFF=true` with `GATSBY_AGENT_NAME`,
+   `GATSBY_AGENT_COMMAND` and `GATSBY_AGENT_OPEN_URL` to offer the agent
+   hand-off switch on this machine.
 
 **Critical rule:** only variables prefixed `GATSBY_` are exposed to browser-side
 code. Non-prefixed values are available only at build time and inside serverless

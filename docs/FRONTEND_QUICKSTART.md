@@ -61,6 +61,7 @@ If scripts are blocked, run them as
 | Piper voices (`.onnx` files in `game_data/piper/voices/`) | Multi-voice story narration and character consultation audio. The `piper-tts` package itself comes from `requirements.txt` | `/tts/speak` returns 503 and the Narrate control reports it |
 | `sox` (system package) | Pitch offsets per character voice — Piper has no pitch control of its own | Voices still play, at their natural pitch |
 | [ComfyUI](https://github.com/comfyanonymous/ComfyUI) at `COMFYUI_DIR`, own venv, plus a Stable Diffusion checkpoint (SD 1.5-class on CPU) | Portrait generation. `start.sh` launches it when `COMFYUI_ENABLED=true` | Portrait jobs fail with the reason; nothing else is affected |
+| An agent CLI on a plan that includes it - tested with Claude Code (plus its VS Code extension for a one-click open link); others should work with small changes | Handing jobs off to the agent (the **Write with ...** switch), when `GATSBY_AGENT_HANDOFF=true` is set in `frontend/.env.development`, with `GATSBY_AGENT_NAME`, `GATSBY_AGENT_COMMAND` and `GATSBY_AGENT_OPEN_URL` describing the agent (see `frontend/.env.example`) | No switch is shown; every job runs on the local models |
 
 Both host AI services sit behind sidecar endpoints (`/tts/speak`,
 `/character/portrait`), so swapping engines is a new client behind the same

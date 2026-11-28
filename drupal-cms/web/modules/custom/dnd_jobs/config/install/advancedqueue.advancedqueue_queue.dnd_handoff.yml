@@ -1,0 +1,21 @@
+langcode: en
+status: true
+dependencies: {  }
+id: dnd_handoff
+label: 'D&D agent hand-off jobs'
+backend: database
+backend_configuration:
+  # Nothing in Drupal processes this queue: processor is daemon and the host
+  # job loop only runs dnd_ai, so these jobs never reach their PHP job type.
+  # The agent claims and completes them through the hand-off mutations. The
+  # lease covers an interactive session - writing, asking for rolls, editing -
+  # so a hand-off left open for a while is not reported as stalled.
+  lease_time: 14400
+processor: daemon
+processing_time: 0
+locked: true
+stop_when_empty: false
+threshold:
+  type: 0
+  limit: 0
+  state: all

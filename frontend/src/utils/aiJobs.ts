@@ -18,6 +18,15 @@ import * as React from 'react';
 export type JobState = 'queued' | 'processing' | 'success' | 'failure';
 
 /**
+ * Who runs a job.
+ *
+ * `local` jobs are drained one at a time by the host job loop on local models.
+ * `agent` jobs are handed off: they wait until an agent CLI on this machine
+ * (tested with Claude Code) claims and completes them. See `utils/handoff.ts`.
+ */
+export type JobRunner = 'local' | 'agent';
+
+/**
  * Where a finished job's result stands with the operator.
  *
  * A job that generates content stores it but does not apply it, so a render
@@ -42,6 +51,8 @@ export const JOB_TYPES = {
 export interface AiJob {
   id:        string;
   type:      string;
+  /** Who runs the job; null only from a Drupal that predates runners. */
+  runner:    JobRunner | null;
   state:     JobState;
   label:     string;
   message:   string | null;
@@ -91,17 +102,19 @@ export function jobResult<T>(job: AiJob | null): T | null {
  * @param type    The job type plugin id (see JOB_TYPES).
  * @param label   Display name shown in the activity bar.
  * @param payload Job-type-specific payload.
+ * @param runner  Who runs it: the local job loop (default) or the agent.
  * @throws Error when the queue rejects the job or is unreachable.
  */
 export async function enqueueJob(
   type: string,
   label: string,
   payload: Record<string, unknown>,
+  runner: JobRunner = 'local',
 ): Promise<AiJob> {
   const res = await fetch('/api/enqueue-job', {
     method:  'POST',
     headers: { 'Content-Type': 'application/json' },
-    body:    JSON.stringify({ type, label, payload }),
+    body:    JSON.stringify({ type, label, payload, runner }),
   });
   const data = (await res.json()) as { job?: AiJob; error?: string };
   if (!res.ok || !data.job) {
@@ -143,15 +156,19 @@ export async function resolveJob(id: string, accepted: boolean): Promise<AiJob> 
  * cron recovers these on its own once the lease expires; this is the button for
  * not waiting.
  *
- * @param id The job to requeue.
+ * Passing a runner also moves the job: a failed agent hand-off retried on the
+ * local models, or the other way round.
+ *
+ * @param id     The job to requeue.
+ * @param runner The runner to move the job to; omit to keep its runner.
  * @returns The requeued job, back in the queued state.
  * @throws Error when the job does not exist or Drupal is unreachable.
  */
-export async function requeueJob(id: string): Promise<AiJob> {
+export async function requeueJob(id: string, runner?: JobRunner): Promise<AiJob> {
   const res = await fetch('/api/requeue-job', {
     method:  'POST',
     headers: { 'Content-Type': 'application/json' },
-    body:    JSON.stringify({ id }),
+    body:    JSON.stringify(runner ? { id, runner } : { id }),
   });
   const data = (await res.json()) as { job?: AiJob; error?: string };
   if (!res.ok || !data.job) {
