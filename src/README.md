@@ -136,7 +136,7 @@ src/
 |
 |-- ai/                 # AI integration
 |   |-- ai_client.py           # AI client interface (includes embed() for vectors)
-|   |-- rag_system.py          # RAG (Retrieval Augmented Generation)
+|   |-- rag_system.py          # RAG (Retrieval Augmented Generation); /wiki base URLs read via api.php
 |   |-- abilities_rag.py       # Reusable rules resolver: abilities/features, backgrounds, feats, class tools, subclass features (via RAG_RULES_BASE_URL wiki)
 |   |-- spells_rag.py          # Spell stat-block resolver from spell:{slug} wiki pages
 |   |-- equipment_rag.py       # Equipment + tool item catalogue: descriptions/types + tool proficiency categories (via RAG_RULES_BASE_URL wiki)

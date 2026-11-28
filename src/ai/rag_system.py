@@ -20,6 +20,7 @@ from typing import (
     Optional,
     Protocol,
     Set,
+    Tuple,
     TYPE_CHECKING,
     runtime_checkable,
 )
@@ -43,6 +44,8 @@ _RULES_ENTITY_LIMIT: int = 10
 _RELEVANCE_TITLE_MATCH: float = 2.0
 _RELEVANCE_TITLE_WORD: float = 0.5
 _RELEVANCE_CONTENT_WORD: float = 0.1
+# MediaWiki article path; a base URL ending in it is read through api.php.
+_MEDIAWIKI_ARTICLE_PATH: str = "/wiki"
 _RULES_STOP_WORDS: FrozenSet[str] = frozenset({
     "A", "An", "And", "Are", "As", "At", "Be", "But", "By", "Could",
     "For", "From", "Has", "Had", "Have", "Her", "His", "How", "In", "Is",
@@ -212,22 +215,37 @@ class WikiClient:
 
     def _clean_wiki_text(self, text: str) -> str:
         """Remove references, edit links, and excessive whitespace."""
-        text = re.sub(r"\[\d+\]", "", text)
+        # Citations: "[1]", and Fandom's grouped "[art 1]" / "[note 2]".
+        text = re.sub(r"\[(?:[a-z]+ )?\d+\]", "", text)
         text = re.sub(r"\[edit\]", "", text)
         text = re.sub(r"\n\n+", "\n\n", text)
         return text.strip()
 
+    @staticmethod
+    def _inline_text(elem: "Tag") -> str:
+        """Return an element's text on one line, keeping the spaces around links.
+
+        ``get_text(strip=True)`` strips every text node, so "a <a>skyport</a>,
+        the only in <a>Wildemount</a>" became "askyport, the only inWildemount".
+        """
+        return re.sub(r"\s+", " ", elem.get_text()).strip()
+
+    def _infobox_value(self, value: "Tag") -> str:
+        """Return an infobox value, its list items joined by commas."""
+        items = [self._inline_text(li) for li in value.find_all("li")]
+        return ", ".join(item for item in items if item) or self._inline_text(value)
+
     def _extract_elem_content(self, elem: "Tag") -> str:
         """Extract plain text from a p, ul, table, or aside element."""
         if elem.name == "p":
-            return elem.get_text(strip=True)
+            return self._inline_text(elem)
         if elem.name == "ul":
-            items = [li.get_text(strip=True) for li in elem.find_all("li")]
+            items = [self._inline_text(li) for li in elem.find_all("li")]
             return "\n".join(f"- {item}" for item in items) if items else ""
         if elem.name == "table":
             rows = []
             for row in elem.find_all("tr"):
-                cells = [c.get_text(strip=True) for c in row.find_all(["th", "td"])]
+                cells = [self._inline_text(c) for c in row.find_all(["th", "td"])]
                 if cells:
                     rows.append(" | ".join(cells))
             return "\n".join(rows) if rows else ""
@@ -237,24 +255,44 @@ class WikiClient:
             labels = elem.find_all(class_="pi-data-label")
             values = elem.find_all(class_="pi-data-value")
             items = [
-                f"{lbl.get_text(strip=True)}: {val.get_text(strip=True)}"
+                f"{self._inline_text(lbl)}: {self._infobox_value(val)}"
                 for lbl, val in zip(labels, values)
             ]
             return "\n".join(items) if items else ""
         return ""
+
+    @staticmethod
+    def _is_nested_noise(elem: "Tag") -> bool:
+        """Return True for an element inside an infobox or table of contents.
+
+        The infobox is read whole as one ``aside``; its own ``h3`` labels and
+        lists would otherwise open fake sections and repeat its values. The
+        table of contents only repeats the headings.
+        """
+        if elem.find_parent("aside") is not None:
+            return True
+        return (
+            elem.find_parent(id="toc") is not None
+            or elem.find_parent(class_="toc") is not None
+        )
 
     def _parse_sections(self, content_elem: "Tag") -> List[Dict[str, str]]:
         """Parse sections from wiki content element."""
         sections = []
         current_section: Dict[str, str] = {"title": "Introduction", "content": ""}
         for elem in content_elem.find_all(["h2", "h3", "p", "ul", "table", "aside"]):
+            if self._is_nested_noise(elem):
+                continue
             if elem.name in ("h2", "h3"):
                 if current_section["content"]:
                     current_section["content"] = self._clean_wiki_text(
                         current_section["content"]
                     )
                     sections.append(current_section)
-                section_title = re.sub(r"\[edit\]", "", elem.get_text(strip=True)).strip()
+                # MediaWiki edit links render as "[edit]", Fandom's as "[]".
+                section_title = re.sub(
+                    r"\[(edit)?\]", "", self._inline_text(elem)
+                ).strip()
                 current_section = {"title": section_title, "content": ""}
             else:
                 content = self._extract_elem_content(elem)
@@ -264,6 +302,94 @@ class WikiClient:
             current_section["content"] = self._clean_wiki_text(current_section["content"])
             sections.append(current_section)
         return sections
+
+    def mediawiki_api_url(self) -> str:
+        """Return the MediaWiki API endpoint for a ``<site>/wiki`` base URL.
+
+        Fandom answers scripted page requests with 403 Forbidden but serves
+        the same rendered page through its API, so a MediaWiki base URL is
+        read there. Any other base URL (Wikidot) is fetched as a page.
+
+        Returns:
+            The ``<site>/api.php`` URL, or an empty string when the base URL
+            does not end in ``/wiki``.
+        """
+        if self.base_url.endswith(_MEDIAWIKI_ARTICLE_PATH):
+            return self.base_url[: -len(_MEDIAWIKI_ARTICLE_PATH)] + "/api.php"
+        return ""
+
+    @staticmethod
+    def _download_via_api(
+        session: "requests.Session", api_url: str, page_title: str
+    ) -> Tuple[str, Optional["Tag"]]:
+        """Fetch a page's rendered HTML through the MediaWiki parse API.
+
+        Args:
+            session: The HTTP session to fetch with.
+            api_url: The wiki's ``api.php`` endpoint.
+            page_title: Title of the wiki page; redirects are followed.
+
+        Returns:
+            The page title and its content element, or ``None`` for the
+            element when the wiki has no such page.
+
+        Raises:
+            requests.RequestException: On a network or HTTP error.
+            ValueError: When the response is not JSON.
+        """
+        response = session.get(
+            api_url,
+            params={
+                "action": "parse",
+                "page": page_title,
+                "prop": "text",
+                "redirects": "1",
+                "format": "json",
+                "formatversion": "2",
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+        parsed = response.json().get("parse")
+        if not isinstance(parsed, dict):
+            return page_title, None
+        soup = BeautifulSoup(str(parsed.get("text", "")), "html.parser")
+        content = soup.find("div", class_="mw-parser-output")
+        content_elem = content if isinstance(content, Tag) else soup
+        return str(parsed.get("title") or page_title), content_elem
+
+    @staticmethod
+    def _download_page(
+        session: "requests.Session", page_url: str, page_title: str
+    ) -> Tuple[str, Optional["Tag"]]:
+        """Fetch a wiki page's HTML directly (Wikidot and similar sites).
+
+        Args:
+            session: The HTTP session to fetch with.
+            page_url: Full URL of the page.
+            page_title: Title to fall back on when the page shows none.
+
+        Returns:
+            The page title and its content element, or ``None`` for the
+            element when no known content container is found.
+
+        Raises:
+            requests.RequestException: On a network or HTTP error.
+        """
+        response = session.get(page_url, timeout=10)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+        title_elem = soup.find("h1", class_="page-header__title")
+        if not title_elem:
+            title_elem = soup.find("h1", id="firstHeading")
+        title = title_elem.get_text(strip=True) if title_elem else page_title
+        content_elem = soup.find("div", class_="mw-parser-output")
+        if not content_elem:
+            content_elem = soup.find("div", id="mw-content-text")
+        if not content_elem:
+            # Wikidot sites use #page-content rather than MediaWiki markup.
+            content_elem = soup.find("div", id="page-content")
+        return title, content_elem if isinstance(content_elem, Tag) else None
 
     def fetch_page(
         self, page_title: str, force_refresh: bool = False
@@ -295,19 +421,15 @@ class WikiClient:
         page_data = None
         try:
             logger.debug("Fetching: %s", page_title)
-            response = self.session.get(page_url, timeout=10)
-            response.raise_for_status()
-            soup = BeautifulSoup(response.text, "html.parser")
-            title_elem = soup.find("h1", class_="page-header__title")
-            if not title_elem:
-                title_elem = soup.find("h1", id="firstHeading")
-            title = title_elem.get_text(strip=True) if title_elem else page_title
-            content_elem = soup.find("div", class_="mw-parser-output")
-            if not content_elem:
-                content_elem = soup.find("div", id="mw-content-text")
-            if not content_elem:
-                # Wikidot sites use #page-content rather than MediaWiki markup.
-                content_elem = soup.find("div", id="page-content")
+            api_url = self.mediawiki_api_url()
+            if api_url:
+                title, content_elem = self._download_via_api(
+                    self.session, api_url, page_title
+                )
+            else:
+                title, content_elem = self._download_page(
+                    self.session, page_url, page_title
+                )
             if content_elem:
                 sections = self._parse_sections(content_elem)
                 page_data = {
