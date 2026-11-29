@@ -84,6 +84,7 @@ from src.sidecar.models import (
 from src.sidecar.query_parser import parse_query
 from src.sidecar.ai_profiles import build_profile_client
 from src.sidecar.arc_draft_routes import router as arc_draft_router
+from src.sidecar.fgu_routes import router as fgu_router
 from src.sidecar.relation_routes import router as relations_router
 from src.sidecar.story_image_routes import router as story_image_router
 from src.sidecar.tts_routes import router as tts_router
@@ -905,3 +906,4 @@ app.include_router(relations_router)
 app.include_router(arc_draft_router)
 app.include_router(story_image_router)
 app.include_router(tts_router)
+app.include_router(fgu_router)

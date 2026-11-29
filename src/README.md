@@ -40,6 +40,12 @@ src/
 |   |-- arc_reports.py       # Report generation
 |   `-- arc_storage.py       # Arc data persistence
 |
+|-- fgu/                # Fantasy Grounds Unity chat logs -> events -> beat sheet
+|   |-- chatlog_parser.py     # Parse chatlog.html; split sessions into fights/scenes
+|   |-- beat_sheet.py         # Condense to outcomes in words (no dice), for stories
+|   |-- campaign_logs.py      # Find a campaign's chatlog under FGU_CAMPAIGNS_DIR (sidecar /fgu/*)
+|   `-- __main__.py           # `python -m src.fgu sessions|beat-sheet`
+|
 |-- handoff/            # Console jobs handed off to an agent CLI
 |   |-- handoff_client.py     # Claim, prompt, complete, fail (Drupal + console)
 |   |-- lore.py               # Setting-wiki lookups for agent runs
@@ -558,6 +564,36 @@ python3 run_sidecar.py
 ```
 
 See [sidecar/README.md](sidecar/README.md).
+
+### FGU chat logs (`src/fgu/`)
+
+Fantasy Grounds Unity appends every session of a campaign to one
+`chatlog.html` in the campaign's FGU folder. That log is the source of truth
+for what happened at the table, and `src/fgu/` turns it into the beat sheet a
+story is written from:
+
+```bash
+python -m src.fgu sessions <chatlog.html>          # dates with fight/scene counts
+python -m src.fgu beat-sheet <chatlog.html> --date YYYY-MM-DD [--fight N] [--party "A,B"] [--whispers]
+```
+
+- Outcomes come from FGU's resolution lines, which name both sides
+  (`[Attack (R)] Fire Bolt [5][Gandalf]-> [Orc 1][MISS]`); the roll lines
+  before them are skipped. Skill, table and initiative rolls are read from
+  their own lines, and a table's result from the line after it.
+- A fight opens at a run of initiative rolls and closes after three calm
+  events in a row (tables, items, chat, whispers) or at a rest.
+- Sides are inferred: player initiative and their companions are the party,
+  whoever trades blows with the party is an opponent. When the GM rolled
+  everyone's initiative, the party comes from `--party` (the console passes
+  the campaign's party) and from FGU's character setup lines
+  ("Trait 'Brave' added to 'Frodo'."), matched by full or first name; those
+  setup lines are never told.
+- The beat sheet tells outcomes in words (hits, critical hits, who is badly
+  hurt, who falls and to what), never dice, totals or DCs.
+- Privacy: DM whispers are private and left out unless `--whispers`; chat
+  typed under a player's account name or by the GM is table talk and always
+  left out. Only chat under a character's name is kept, as speech.
 
 ### Agent hand-off (`src/handoff/`)
 

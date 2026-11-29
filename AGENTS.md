@@ -356,6 +356,11 @@ src/
 |   |-- character_sheet.py
 |   |-- character_consistency.py
 |   |-- npc_constants.py
+|-- fgu/             # Fantasy Grounds Unity chat logs
+|   |-- chatlog_parser.py # chatlog.html -> events -> fights and scenes
+|   |-- beat_sheet.py     # Outcomes in words, for story prompts
+|   |-- campaign_logs.py  # A campaign's chatlog under FGU_CAMPAIGNS_DIR
+|   |-- __main__.py       # `python -m src.fgu sessions|beat-sheet`
 |-- handoff/         # Console jobs handed off to an agent CLI
 |   |-- handoff_client.py # Claim, prompt, complete, fail
 |   |-- lore.py           # Setting-wiki lookups for agent runs
@@ -454,6 +459,7 @@ tests/
 |-- config/          # Tests for src/config/
 |-- dm/              # Tests for src/dm/
 |-- encounters/      # Tests for src/encounters/
+|-- fgu/             # Tests for src/fgu/ (synthetic chat log)
 |-- integration/     # Cross-module integration tests (Drupal sync)
 |-- items/           # Tests for src/items/
 |-- npcs/            # Tests for src/npcs/
@@ -797,6 +803,10 @@ python3 -m src.handoff claim <id>
 python3 -m src.handoff complete <id> --text-file <path>
 python3 -m src.handoff fail <id> --reason <text>
 python3 -m src.handoff lore <page> [--query <words> | --all]
+
+# Turn an FGU chat log into a session's beat sheet (src/README.md)
+python3 -m src.fgu sessions <chatlog.html>
+python3 -m src.fgu beat-sheet <chatlog.html> --date YYYY-MM-DD [--fight N] [--party "A,B"]
 ```
 
 ### File Locations

@@ -39,6 +39,21 @@ downgrading `gatsby-source-graphql` to 2.x.
 
 When Gatsby is updated, try deleting each override and re-run `npm audit`.
 
+### Patched Gatsby (`patches/`)
+
+`patches/gatsby+5.16.1.patch` (applied by `patch-package` on `npm install`)
+fixes a memory leak in `gatsby develop`: the functions middleware cleared each
+function from Node's `require` cache and re-required it on every request, and
+the parent module kept every old copy alive. The console polls
+`/api/job-status`, so the dev server ran out of memory in about two hours.
+Patched, a function is reloaded only when its compiled file changes, and the
+stale copy is unhooked so it can be collected; 600 calls now leave memory
+flat. When Gatsby is upgraded, check whether upstream fixed this, then
+re-create or drop the patch.
+
+The activity drawer also polls every 15 seconds instead of every 3 while no
+job is queued or running.
+
 ---
 
 ## Project layout
@@ -274,6 +289,7 @@ Drupal credentials.
 | `list-character-voices.ts` | GET | Drupal (`nodeCharacters`) | Page through every character's voice id / pitch / speed (cursor loop past the graphql_compose 100-cap); used when the story Narrate button starts |
 | `update-voice.ts` | POST | Drupal (`updateCharacter`) | Save a character's voice id / pitch / speed (consultation voice mini-wizard) |
 | `spotlight.ts` | POST | Sidecar (`localhost:$SIDECAR_PORT`) | Spotlight scores for a party |
+| `fgu-import.ts` | POST | Sidecar (`/fgu/sessions`, `/fgu/beat-sheet`) | "Import from FGU": `{ action: 'sessions', campaign }` lists the campaign's FGU sessions; `{ action: 'beat-sheet', campaign, date, fight?, party? }` returns one session's or fight's beat sheet (never whispers) |
 | `generate-portrait.ts` | POST | Sidecar (`/character/portrait`) + Drupal (`setCharacterPortrait`) | Generate a character portrait with local ComfyUI (long, timeout-free call), then persist it onto the character's `field_image`; returns the new `imageUrl`. Accepts an explicit `positive` / `negative` prompt (blank falls back to the profile-built prompt and the standard negative), and an optional `referenceImageUrl` / `identityWeight` that keeps the character's likeness across a regeneration (IPAdapter); the response's `usedReference` says whether that was actually applied. Requires `COMFYUI_ENABLED=true` on the sidecar (503 otherwise) |
 | `list-portrait-media.ts` | GET | Drupal (`mediaImages`) | List image media from the library (`{ media: [{ id, name, url, alt }] }`) for the portrait picker; `?type=character_portrait` filters by `mediaType` so the browser only receives the relevant subset (pages through the 100-cap connection) |
 | `set-portrait-media.ts` | POST | Drupal (`setCharacterImage`) | Point a character's `field_image` at an existing media (no new file); returns the new `imageUrl` |
@@ -492,6 +508,18 @@ relationships for named characters, no made-up named places or officials, and
 no one knowing what they could not know. A character with **Cryptic insight**
 ticked (`field_cryptic_insight`, in the editor's Roleplay section) is the one
 exception: they may drop cryptic hints, never stated facts.
+
+**Combat to narrative** runs the same pipeline as Add new story: its combat
+log is the story's beats, its style (Tight, Cinematic, Pulpy) is a line in the
+prompt, and the result is reviewed and saved as a story. Both screens offer
+**Import from FGU** under their beats box: it lists the sessions in the chat
+log of the FGU campaign folder named like the console campaign
+(`FGU_CAMPAIGNS_DIR`), and the chosen session or fight's beat sheet replaces
+the box's text, with the campaign's party passed along so the player
+characters are recognised even when the GM rolled all initiative. When the
+beats are such a beat sheet, the prompt adds that the outcomes are fixed: how
+things happen may be invented, never whether. A run with empty beats is
+refused instead of queued.
 
 Where the beats leave a plot gap the writer may fill it, but it lists each
 such decision (and any lore a cryptic hint implies) after the story under a

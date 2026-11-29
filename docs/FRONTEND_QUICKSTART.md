@@ -176,13 +176,10 @@ appears after the reload. Gatsby also refetches Drupal on a timer (every 30
 seconds by default, `DRUPAL_REFETCH_INTERVAL` in `frontend/.env.development`),
 which picks up edits made directly in Drupal.
 
-If the dev server dies with "JavaScript heap out of memory" during a long
-session, set `DRUPAL_REFETCH_INTERVAL=0`: every refetch rebuilds the stitched
-schema and leaks memory (measured at a few hundred MB each on a full
-campaign), while console saves still push `/__refresh`. With the timer off,
-an edit made directly in Drupal shows after a restart. With `start.ps1` you
-can also raise the heap ceiling with `GATSBY_MAX_OLD_SPACE_MB` in the root
-`.env`.
+If the dev server runs out of memory during a long session, set
+`DRUPAL_REFETCH_INTERVAL=0` (console saves still push `/__refresh`; an edit
+made directly in Drupal then shows after a restart) and, with `start.ps1`,
+raise `GATSBY_MAX_OLD_SPACE_MB` in the root `.env`.
 
 ---
 

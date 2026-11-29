@@ -1,0 +1,40 @@
+diff --git a/node_modules/gatsby/dist/internal-plugins/functions/middleware.js b/node_modules/gatsby/dist/internal-plugins/functions/middleware.js
+index f57d5dd..627b4ef 100644
+--- a/node_modules/gatsby/dist/internal-plugins/functions/middleware.js
++++ b/node_modules/gatsby/dist/internal-plugins/functions/middleware.js
+@@ -10,6 +10,8 @@ var _express = require("express");
+ var _reporter = _interopRequireDefault(require("gatsby-cli/lib/reporter"));
+ var _multer = _interopRequireDefault(require("multer"));
+ var _config = require("./config");
++// DDCCS patch: compiled function file -> mtime it was last loaded at.
++const loadedFunctionMtimes = new Map();
+ const expressBuiltinMiddleware = {
+   urlencoded: _express.urlencoded,
+   text: _express.text,
+@@ -66,8 +68,24 @@ function createSetContextFunctionMiddleware({
+       const pathToFunction = functionObj.absoluteCompiledFilePath;
+       let fnToExecute;
+       try {
+-        delete require.cache[require.resolve(pathToFunction)];
+-        const fn = require(pathToFunction);
++        // DDCCS patch: reload a function only when its compiled file changed.
++        // Clearing require.cache on every request leaked a full copy of the
++        // bundle per call (the parent's module.children kept it alive), and
++        // a polling console ran the dev server out of memory in two hours.
++        const resolvedFunction = require.resolve(pathToFunction);
++        const compiledMtime = require("fs").statSync(resolvedFunction).mtimeMs;
++        if (loadedFunctionMtimes.get(resolvedFunction) !== compiledMtime) {
++          const stale = require.cache[resolvedFunction];
++          if (stale) {
++            for (const parent of Object.values(require.cache)) {
++              const at = parent && parent.children ? parent.children.indexOf(stale) : -1;
++              if (at !== -1) parent.children.splice(at, 1);
++            }
++            delete require.cache[resolvedFunction];
++          }
++          loadedFunctionMtimes.set(resolvedFunction, compiledMtime);
++        }
++        const fn = require(resolvedFunction);
+         userConfig = fn === null || fn === void 0 ? void 0 : fn.config;
+         fnToExecute = fn && fn.default || fn;
+       } catch (e) {

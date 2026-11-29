@@ -22,6 +22,7 @@ tests/
 |-- combat/          # Tests for src/combat/
 |-- config/          # Tests for src/config/
 |-- dm/              # Tests for src/dm/
+|-- fgu/             # Tests for src/fgu/ (FGU chat log parser + beat sheet, synthetic log)
 |-- handoff/         # Tests for src/handoff/ (agent hand-off client + CLI)
 |-- integration/     # Cross-module integration tests
 |-- items/           # Tests for src/items/

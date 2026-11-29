@@ -814,6 +814,43 @@ class StorySceneResponse(BaseModel):
     people: List[StoryScenePerson] = Field(default_factory=list)
 
 
+class FguSessionsRequest(BaseModel):
+    """Which FGU campaign's chat log to list."""
+
+    campaign: str
+
+
+class FguSessionModel(BaseModel):
+    """One session date in an FGU chat log."""
+
+    date: str
+    fights: int
+    scenes: int
+    events: int
+
+
+class FguSessionsResponse(BaseModel):
+    """The sessions with something in them, newest first."""
+
+    campaign: str
+    sessions: List[FguSessionModel]
+
+
+class FguBeatSheetRequest(BaseModel):
+    """One session (or one fight of it) to turn into a beat sheet."""
+
+    campaign: str
+    date: str
+    fight: Optional[int] = None
+    party: List[str] = Field(default_factory=list)
+
+
+class FguBeatSheetResponse(BaseModel):
+    """The beat sheet text, whispers excluded."""
+
+    beat_sheet: str
+
+
 class ErrorResponse(BaseModel):
     """Shared error envelope returned by all sidecar endpoints on failure."""
 

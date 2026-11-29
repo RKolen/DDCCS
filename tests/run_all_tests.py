@@ -40,6 +40,7 @@ TEST_CATEGORIES = [
     "story_images",
     "sidecar",
     "handoff",
+    "fgu",
 ]
 
 

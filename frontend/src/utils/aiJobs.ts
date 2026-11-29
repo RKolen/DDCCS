@@ -75,6 +75,8 @@ export interface AiJob {
 
 /** How often a poll asks for a job's state. Model runs take minutes. */
 const POLL_INTERVAL_MS = 3000;
+/** The activity bar's poll while no job is queued or running. */
+const IDLE_POLL_INTERVAL_MS = 15000;
 
 /** True once a job has stopped moving, either way. */
 export function isFinished(job: AiJob | null): boolean {
@@ -311,7 +313,10 @@ export function useJobActivity(): {
       if (cancelled) return;
       setRunning(live);
       setRecent(done);
-      timer = setTimeout(() => void poll(), POLL_INTERVAL_MS);
+      // Nothing in flight: nothing can change except by a click, which calls
+      // refresh(). Poll slowly then; every call is a dev-server function run.
+      const interval = live.length > 0 ? POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
+      timer = setTimeout(() => void poll(), interval);
     };
     void poll();
 

@@ -166,8 +166,17 @@ function Wait-Http([string]$Url, [int]$Seconds) {
 # ---------------------------------------------------------------------------
 Write-Host '==> Starting Drupal CMS (DDEV; Ollama runs on the host)...'
 Push-Location $DrupalDir
-ddev start
-if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Host '[ERROR] ddev start failed'; exit 1 }
+# `ddev start` on a running project rebuilds and recreates its containers,
+# which is slow and has failed on a Mutagen flush or a database health wait
+# when all that needed restarting was the frontend. Leave a running project be.
+$ddevStatus = $null
+try { $ddevStatus = (ddev describe -j 2>$null | ConvertFrom-Json).raw.status } catch { $ddevStatus = $null }
+if ($ddevStatus -eq 'running') {
+    Write-Host '    Already running - leaving the containers as they are.'
+} else {
+    ddev start
+    if ($LASTEXITCODE -ne 0) { Pop-Location; Write-Host '[ERROR] ddev start failed'; exit 1 }
+}
 Pop-Location
 Write-Host "    Drupal:  $DrupalUrl"
 Write-Host "    Ollama:  http://${OllamaHost}:$OllamaPort (inside ddev: http://${DdevOllamaHost}:$OllamaPort)"

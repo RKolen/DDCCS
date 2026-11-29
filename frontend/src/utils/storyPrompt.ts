@@ -50,6 +50,8 @@ export interface GenerateStoryBody {
   partyMembers?: PartyMember[];
   /** NPCs on record that the beats mention by name. */
   npcs?: NpcRecord[];
+  /** Combat to narrative's style: Tight, Cinematic or Pulpy. */
+  style?: string;
   location?: string;
   recentStoryTitles: string[];
 }
@@ -109,6 +111,32 @@ function buildNpcLine(body: GenerateStoryBody): string {
  * canon. Knowledge stays in character too, except for characters whose record
  * grants cryptic insight - they may hint, and a hint establishes no fact.
  */
+/** An imported FGU beat sheet opens with its session line. */
+const BEAT_SHEET_HEADER = /^SESSION \d{4}-\d{2}-\d{2}\s*$/m;
+
+/** Style choices for Combat to narrative, as an instruction. */
+const STYLE_LINES: Record<string, string> = {
+  Tight: 'Keep the prose tight and fast: short paragraphs, clear action, little ornament.',
+  Cinematic: 'Make it cinematic: vivid staging, momentum and a sense of scale.',
+  Pulpy: 'Make it pulpy: bold, punchy, larger-than-life heroics.',
+};
+
+/**
+ * The rule for a story written from what happened at the table.
+ *
+ * An imported beat sheet is the game log: the writer may decide how a blow
+ * lands, never whether it did, who fell or who won.
+ */
+function buildFidelityRules(body: GenerateStoryBody): string[] {
+  if (!BEAT_SHEET_HEADER.test(body.beats)) return [];
+  return [
+    'The beats are the game log of what happened at the table. The outcomes are fixed: who acted, ' +
+    'who hit and who missed, who was hurt, who fell and who won must match the beats exactly. ' +
+    'Invent how things happen, never whether they happen, and add no combatants, spells or items ' +
+    'that are not in the beats. Do not mention dice, numbers, rounds or game terms in the prose.',
+  ];
+}
+
 function buildInventionRules(body: GenerateStoryBody): string[] {
   const rules = [
     'Stay true to the records above. Do not invent family members, past events, relationships or ' +
@@ -153,11 +181,15 @@ export function buildPrompt(body: GenerateStoryBody): string {
   if (npcLine) lines.push('', npcLine, '');
   if (locationLine) lines.push(locationLine);
   if (contextLine) lines.push(contextLine);
-  lines.push('', povLine, '');
+  lines.push('', povLine);
+  const styleLine = body.style ? STYLE_LINES[body.style] : undefined;
+  if (styleLine) lines.push(styleLine);
+  lines.push('');
   lines.push(
     'Use the following story beats as your structure (cover all of them):',
     body.beats,
     '',
+    ...buildFidelityRules(body),
     ...buildInventionRules(body),
     '',
     ...hooksInstruction(),

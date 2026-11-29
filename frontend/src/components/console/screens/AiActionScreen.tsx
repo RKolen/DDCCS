@@ -46,6 +46,8 @@ interface InputSpec {
   default?: string;
   maxFixed?: number;
   scores?: Record<string, number>;
+  /** Offer "Import from FGU" under this textarea, for this campaign and party. */
+  fgu?: { campaign: string; party: string[] };
 }
 
 interface SpotlightValue {
@@ -263,21 +265,25 @@ const ACTION_PRESETS: Record<string, ActionPreset> = {
   },
   's-combat': {
     label: 'Combat to narrative', group: 'Generation',
-    blurb: 'Converts a dice-log and initiative order into prose. Preserves who hit, who missed, and what mattered.',
-    model: { name: 'Sonnet · Narrative', task: 'combat_narrative', tone: 'creative' },
+    blurb: 'Turns a fight into prose - typed, or imported from the FGU chat log. Who hit, who missed and who fell stay exactly as logged.',
+    model: { name: process.env.GATSBY_AI_MODEL ?? '', task: 'combat_narrative', tone: 'creative' },
     duration: 9000,
     inputs: [
       {
-        id: 'log', label: 'Combat log (one entry per line)', kind: 'textarea', rows: 8,
-        placeholder: 'R1 Aragorn longsword vs Rider1 -> 17 hit 8 dmg\nR1 Frodo Sting -> miss\nR1 Rider1 Morgul blade vs Frodo -> 19 hit 5 dmg\n...'
+        id: 'log', label: 'Combat log (one entry per line)', kind: 'textarea', rows: 10,
+        placeholder: 'Round 1:\n- Aragorn hits the orc captain with his longsword\n- Frodo misses with Sting\n...\nor use Import from FGU below'
       },
       {
         id: 'style', label: 'Style', kind: 'segment',
         options: ['Tight', 'Cinematic', 'Pulpy'], default: 'Cinematic'
       },
+      {
+        id: 'length', label: 'Length', kind: 'segment',
+        options: ['Short (800)', 'Medium (1600)', 'Long (3000)'], default: 'Medium (1600)'
+      },
     ],
     outputKind: 'narrative',
-    target: { kind: 'node--story section', path: '003_end.md#combat' },
+    target: { kind: 'node--story', path: '' },
   },
   's-dc': {
     label: 'DC suggestions', group: 'Consult',
@@ -415,8 +421,61 @@ const ACTION_PRESETS: Record<string, ActionPreset> = {
   },
 };
 
+/**
+ * Actions written by the story pipeline and saved as a story: the beats or
+ * combat log become the prompt's beats, and review, hooks and saving are the
+ * same for both. Every other action is still a design mock.
+ */
+const STORY_ACTIONS = new Set(['s-add', 's-combat']);
+
+/** The textarea each story action takes its beats from; Import from FGU fills it. */
+const BEATS_INPUT: Record<string, string> = { 's-add': 'beats', 's-combat': 'log' };
+
+/**
+ * Attach "Import from FGU" to a story action's beats box, with the campaign
+ * and its party (the party tells the beat sheet who the player characters
+ * are when the GM rolled everyone's initiative).
+ */
+function attachFgu(
+  inputs: InputSpec[], actionId: string, campaignName: string, data: ConsoleData,
+): InputSpec[] {
+  const target = BEATS_INPUT[actionId];
+  if (!target || !campaignName) return inputs;
+  const ids = data.campaigns.find(c => c.name === campaignName)?.currentPartyIds ?? [];
+  const party = data.characters
+    .filter(c => ids.includes(c.id) && c.characterType !== false)
+    .map(c => c.title);
+  return inputs.map(i => (i.id === target ? { ...i, fgu: { campaign: campaignName, party } } : i));
+}
+
+/**
+ * The story's beats: Add new story's beats box, or Combat to narrative's
+ * combat log (often an imported FGU beat sheet). `||`, not `??`: an emptied
+ * box is an empty string, not a missing one.
+ */
+function storyBeats(fv: Record<string, string>): string {
+  return fv.beats || fv.log || '';
+}
+
+/**
+ * The form values with each untouched input's default filled in. A segment
+ * shows its default as selected but stores nothing until clicked, so without
+ * this Combat to narrative's "Medium (1600)" was sent as no length at all.
+ */
+function withDefaults(
+  fv: Record<string, string>, preset: ActionPreset | undefined,
+): Record<string, string> {
+  const filled = { ...fv };
+  for (const input of preset?.inputs ?? []) {
+    if (filled[input.id] === undefined && input.default !== undefined) {
+      filled[input.id] = input.default;
+    }
+  }
+  return filled;
+}
+
 /* ─────────────────────────────────────────────────────────────
-   useAiRun — real streaming for s-add, mock for all others
+   useAiRun — real streaming for the story actions, mock for all others
 ───────────────────────────────────────────────────────────── */
 
 type RunPhase = 'setup' | 'running' | 'done';
@@ -474,6 +533,7 @@ interface StoryRequest {
     partyNames: string[];
     partyMembers: PartyMember[];
     npcs: NpcRecord[];
+    style: string;
     location: string;
     recentStoryTitles: string[];
   };
@@ -530,7 +590,7 @@ function buildStoryRequest(fv: Record<string, string>, cd: ConsoleData, agent: b
     majorPlotActions:  c.majorPlotActions ?? [],
     crypticInsight:    c.crypticInsight,
   }));
-  const beats = fv.beats ?? '';
+  const beats = storyBeats(fv);
 
   return {
     body: {
@@ -543,6 +603,7 @@ function buildStoryRequest(fv: Record<string, string>, cd: ConsoleData, agent: b
       partyNames: spotlightNames,
       partyMembers,
       npcs: npcsNamedIn(beats, cd.characters, campaignName),
+      style: fv.style ?? '',
       location: fv.location ?? '',
       recentStoryTitles: campaignStories.slice(-3).map(s => s.title),
     },
@@ -560,7 +621,7 @@ function useAiRun(
   const totalDuration = preset?.duration ?? 10000;
   const fullText = preset ? mockForAction(actionId, preset) : MOCK_NARRATIVE;
   const tickMs = 50;
-  const isReal = actionId === 's-add';
+  const isReal = STORY_ACTIONS.has(actionId);
 
   const [phase, setPhase] = React.useState<RunPhase>('setup');
   const [streamed, setStreamed] = React.useState('');
@@ -640,6 +701,15 @@ function useAiRun(
     stopTimer();
     setHandoffId(null);
     setResultJob(null);
+    // A story needs beats; without them a hand-off queues a job no agent can
+    // work and a local run writes something from nothing.
+    if (isReal && !storyBeats(formValuesRef.current).trim()) {
+      setErrorMsg(actionId === 's-combat'
+        ? 'Add the combat log first: type it, or use Import from FGU.'
+        : 'Add the story beats first.');
+      setPhase('setup');
+      return;
+    }
     setPhase('running');
     setStreamed('');
     setProgress(0);
@@ -651,7 +721,9 @@ function useAiRun(
 
     if (isReal && runner === 'agent') {
       const t0 = Date.now();
-      const { body } = buildStoryRequest(formValuesRef.current, consoleDataRef.current, true);
+      const { body } = buildStoryRequest(
+        withDefaults(formValuesRef.current, preset), consoleDataRef.current, true,
+      );
       timerRef.current = setInterval(() => {
         setElapsed((Date.now() - t0) / 1000);
       }, 100);
@@ -676,7 +748,9 @@ function useAiRun(
       const ctrl = new AbortController();
       abortRef.current = ctrl;
       const t0 = Date.now();
-      const { body, maxChars } = buildStoryRequest(formValuesRef.current, consoleDataRef.current, false);
+      const { body, maxChars } = buildStoryRequest(
+        withDefaults(formValuesRef.current, preset), consoleDataRef.current, false,
+      );
 
       const intervalId = setInterval(() => {
         setElapsed((Date.now() - t0) / 1000);
@@ -788,7 +862,7 @@ function useAiRun(
         }
       }, tickMs);
     }
-  }, [isReal, runner, formValuesRef, consoleDataRef, fullText, preset, totalDuration, tickMs]);
+  }, [isReal, actionId, runner, formValuesRef, consoleDataRef, fullText, preset, totalDuration, tickMs]);
 
   // Cancelling a hand-off only stops this screen waiting. The job stays in the
   // activity bar, where the agent can still finish it for later review.
@@ -1105,6 +1179,137 @@ function SpotlightPicker({ options, maxFixed, scores, value, onChange }: Spotlig
    AiFormControl — select / textarea / segment / text / spotlight
 ───────────────────────────────────────────────────────────── */
 
+interface FguSession {
+  date: string;
+  fights: number;
+  scenes: number;
+  events: number;
+}
+
+interface FguImportProps {
+  campaign: string;
+  party: string[];
+  /** Receives the beat sheet; it replaces the box's text. */
+  onImport: (text: string) => void;
+}
+
+/** POST to the FGU import route; throws the route's error message. */
+async function fguRequest<T>(body: Record<string, unknown>): Promise<T> {
+  const res = await fetch('/api/fgu-import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `FGU import failed (${res.status})`);
+  return data;
+}
+
+/**
+ * "Import from FGU": pick a session from the campaign's FGU chat log, and the
+ * whole session or one fight, and drop its beat sheet into the box. The FGU
+ * campaign folder is the one named like the console campaign.
+ */
+function FguImport({ campaign, party, onImport }: FguImportProps): React.ReactElement {
+  const [open, setOpen] = React.useState(false);
+  const [sessions, setSessions] = React.useState<FguSession[] | null>(null);
+  const [date, setDate] = React.useState('');
+  const [fight, setFight] = React.useState('all');
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const load = async (): Promise<void> => {
+    setOpen(true);
+    setBusy(true);
+    setError(null);
+    try {
+      const data = await fguRequest<{ sessions: FguSession[] }>({ action: 'sessions', campaign });
+      setSessions(data.sessions);
+      const first = data.sessions[0];
+      setDate(first?.date ?? '');
+      setFight(first && first.fights > 0 ? '1' : 'all');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const insert = async (): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      const data = await fguRequest<{ beatSheet: string }>({
+        action: 'beat-sheet', campaign, date, party,
+        fight: fight === 'all' ? null : Number(fight),
+      });
+      onImport(data.beatSheet);
+      setOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <button type="button" className="ghost-btn ghost-small fgu-import-btn" onClick={() => { void load(); }}>
+        <Icon name="scroll" size={11} /> Import from FGU
+      </button>
+    );
+  }
+
+  const current = sessions?.find(s => s.date === date);
+  return (
+    <div className="fgu-import">
+      <span className="fgu-import-title">FGU chat log &middot; {campaign}</span>
+      {busy && sessions === null && <p className="ai-form-tip">Reading the chat log...</p>}
+      {error !== null && <p className="fgu-import-error">{error}</p>}
+      {sessions !== null && sessions.length === 0 && (
+        <p className="ai-form-tip">The chat log has no played sessions yet.</p>
+      )}
+      {sessions !== null && sessions.length > 0 && (
+        <div className="fgu-import-row">
+          <select
+            value={date}
+            onChange={(e) => {
+              setDate(e.target.value);
+              const picked = sessions.find(s => s.date === e.target.value);
+              setFight(picked && picked.fights > 0 ? '1' : 'all');
+            }}
+            aria-label="Session"
+          >
+            {sessions.map(s => (
+              <option key={s.date} value={s.date}>
+                {s.date} - {s.fights} {s.fights === 1 ? 'fight' : 'fights'}
+              </option>
+            ))}
+          </select>
+          <select value={fight} onChange={(e) => { setFight(e.target.value); }} aria-label="Part">
+            <option value="all">Whole session</option>
+            {Array.from({ length: current?.fights ?? 0 }, (_, i) => (
+              <option key={i + 1} value={String(i + 1)}>Fight {i + 1}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="fgu-import-row">
+        {sessions !== null && sessions.length > 0 && (
+          <button type="button" className="ghost-btn ghost-small" disabled={busy || !date}
+            onClick={() => { void insert(); }}>
+            {busy ? 'Importing...' : 'Insert beat sheet'}
+          </button>
+        )}
+        <button type="button" className="ghost-btn ghost-small" onClick={() => { setOpen(false); }}>
+          Cancel
+        </button>
+      </div>
+      <p className="ai-form-tip">Replaces the text above. DM whispers and table talk are never imported.</p>
+    </div>
+  );
+}
+
 interface FormControlProps {
   input: InputSpec;
   value: string | undefined;
@@ -1151,13 +1356,20 @@ function AiFormControl({ input, value, onChange }: FormControlProps): React.Reac
   }
 
   if (input.kind === 'textarea') {
-    return (
+    const box = (
       <textarea
         rows={input.rows ?? 4}
         placeholder={input.placeholder}
         value={value ?? ''}
         onChange={e => { onChange(e.target.value); }}
       />
+    );
+    if (!input.fgu) return box;
+    return (
+      <>
+        {box}
+        <FguImport campaign={input.fgu.campaign} party={input.fgu.party} onImport={onChange} />
+      </>
     );
   }
 
@@ -1319,7 +1531,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
 
   const [formValues, setFormValues] = React.useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
-    if (actionId === 's-add' && activeCampaignName) init.series = activeCampaignName;
+    if (STORY_ACTIONS.has(actionId) && activeCampaignName) init.series = activeCampaignName;
     return init;
   });
   const [toast, setToast] = React.useState<{ tag: string; path: string } | null>(null);
@@ -1336,7 +1548,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
   const review = useHookReview(run.phase === 'done' ? run.streamed : '');
 
   React.useEffect(() => {
-    if (actionId === 's-add' && activeCampaignName) {
+    if (STORY_ACTIONS.has(actionId) && activeCampaignName) {
       setFormValues(o => ({ ...o, series: activeCampaignName }));
     }
   }, [actionId, activeCampaignName]);
@@ -1361,7 +1573,9 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
   }, [actionId, activeCampaignName, data.campaigns, data.characters, run.handsOff]);
 
   const resolvedInputs = React.useMemo((): InputSpec[] => {
-    if (actionId !== 's-add') return preset?.inputs ?? [];
+    if (actionId !== 's-add') {
+      return attachFgu(preset?.inputs ?? [], actionId, formValues.series || activeCampaignName, data);
+    }
     const selectedName = formValues.series || activeCampaignName;
     const storyNums = data.stories
       .filter(s => s.campaign === selectedName)
@@ -1396,9 +1610,10 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
         result.push(inp);
       }
     }
-    return result;
+    return attachFgu(result, actionId, selectedName, data);
   }, [
-    actionId, data.campaigns, data.characters, data.stories, formValues.series,
+    actionId, data,
+    data.campaigns, data.characters, data.stories, formValues.series,
     activeCampaignName, preset, spotlightScores, run.handsOff,
   ]);
 
@@ -1415,7 +1630,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
   };
 
   const onAccept = async (): Promise<void> => {
-    if (actionId !== 's-add' || preset.target === null) {
+    if (!STORY_ACTIONS.has(actionId) || preset.target === null) {
       setToast({ tag: 'Saved to Drupal', path: preset.target?.path ?? 'campaigns/example/' });
       setTimeout(() => { setToast(null); }, 4200);
       return;
@@ -1517,7 +1732,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
             {preset.model.name !== '' && <><dt>Model</dt><dd>{preset.model.name}</dd></>}
             <dt>Task</dt><dd><em>{preset.model.task}</em></dd>
             {preset.target !== null && <><dt>Lands as</dt><dd>{preset.target.kind}</dd></>}
-            {preset.target !== null && actionId !== 's-add' && (
+            {preset.target !== null && !STORY_ACTIONS.has(actionId) && (
               <><dt>Path</dt><dd className="mono">{preset.target.path}</dd></>
             )}
           </dl>
@@ -1598,7 +1813,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
               <div className="ai-result-foot-left">
                 <span className="ai-result-foot-target">
                   {preset.target !== null
-                    ? <>Will save as <b>{preset.target.kind}</b>{actionId === 's-add' ? <> &middot; {formValues.series || activeCampaignName}</> : <> &middot; <span className="mono">{preset.target.path}</span></>}</>
+                    ? <>Will save as <b>{preset.target.kind}</b>{STORY_ACTIONS.has(actionId) ? <> &middot; {formValues.series || activeCampaignName}</> : <> &middot; <span className="mono">{preset.target.path}</span></>}</>
                     : 'Consult-only — not saved to Drupal'}
                 </span>
                 <span className="ai-result-foot-hint">
@@ -1650,7 +1865,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
 
   const [formValues, setFormValues] = React.useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
-    if (actionId === 's-add' && activeCampaignName) init.series = activeCampaignName;
+    if (STORY_ACTIONS.has(actionId) && activeCampaignName) init.series = activeCampaignName;
     return init;
   });
   const [toast, setToast] = React.useState<{ tag: string; path: string } | null>(null);
@@ -1667,7 +1882,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
   const review = useHookReview(run.phase === 'done' ? run.streamed : '');
 
   React.useEffect(() => {
-    if (actionId === 's-add' && activeCampaignName) {
+    if (STORY_ACTIONS.has(actionId) && activeCampaignName) {
       setFormValues(o => ({ ...o, series: activeCampaignName }));
     }
   }, [actionId, activeCampaignName]);
@@ -1692,7 +1907,9 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
   }, [actionId, activeCampaignName, data.campaigns, data.characters, run.handsOff]);
 
   const resolvedInputs = React.useMemo((): InputSpec[] => {
-    if (actionId !== 's-add') return preset?.inputs ?? [];
+    if (actionId !== 's-add') {
+      return attachFgu(preset?.inputs ?? [], actionId, formValues.series || activeCampaignName, data);
+    }
     const selectedName = formValues.series || activeCampaignName;
     const storyNums = data.stories
       .filter(s => s.campaign === selectedName)
@@ -1727,9 +1944,10 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
         result.push(inp);
       }
     }
-    return result;
+    return attachFgu(result, actionId, selectedName, data);
   }, [
-    actionId, data.campaigns, data.characters, data.stories, formValues.series,
+    actionId, data,
+    data.campaigns, data.characters, data.stories, formValues.series,
     activeCampaignName, preset, spotlightScores, run.handsOff,
   ]);
 
@@ -1746,7 +1964,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
   };
 
   const onAccept = async (): Promise<void> => {
-    if (actionId !== 's-add' || preset.target === null) {
+    if (!STORY_ACTIONS.has(actionId) || preset.target === null) {
       setToast({ tag: 'Saved to Drupal', path: preset.target?.path ?? 'campaigns/example/' });
       setTimeout(() => { setToast(null); }, 4200);
       return;
@@ -1871,7 +2089,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
                 {preset.target !== null && (
                   <><dt>Lands as</dt><dd>
                     {preset.target.kind}
-                    {actionId !== 's-add' && <> &middot; <span className="mono">{preset.target.path}</span></>}
+                    {!STORY_ACTIONS.has(actionId) && <> &middot; <span className="mono">{preset.target.path}</span></>}
                   </dd></>
                 )}
               </dl>
@@ -1960,7 +2178,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
                 <div className="ai-result-foot-left">
                   <span className="ai-result-foot-target">
                     {preset.target !== null
-                      ? <>Will save as <b>{preset.target.kind}</b>{actionId === 's-add' ? <> &middot; {formValues.series || activeCampaignName}</> : <> &middot; <span className="mono">{preset.target.path}</span></>}</>
+                      ? <>Will save as <b>{preset.target.kind}</b>{STORY_ACTIONS.has(actionId) ? <> &middot; {formValues.series || activeCampaignName}</> : <> &middot; <span className="mono">{preset.target.path}</span></>}</>
                       : 'Consult-only — not saved to Drupal'}
                   </span>
                   <span className="ai-result-foot-hint">
