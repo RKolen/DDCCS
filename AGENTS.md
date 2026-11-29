@@ -358,6 +358,7 @@ src/
 |   |-- npc_constants.py
 |-- handoff/         # Console jobs handed off to an agent CLI
 |   |-- handoff_client.py # Claim, prompt, complete, fail
+|   |-- lore.py           # Setting-wiki lookups for agent runs
 |   |-- __main__.py       # `python -m src.handoff` (run by /ddccs-inbox)
 |-- relations/       # Story-arc relationship suggestion
 |   |-- relation_types.py     # CharacterDigest + RelationSuggestion
@@ -795,6 +796,7 @@ python3 -m src.handoff list
 python3 -m src.handoff claim <id>
 python3 -m src.handoff complete <id> --text-file <path>
 python3 -m src.handoff fail <id> --reason <text>
+python3 -m src.handoff lore <page> [--query <words> | --all]
 ```
 
 ### File Locations

@@ -46,6 +46,23 @@ Write the story the `prompt` asks for, following it exactly: the beats in
 order, the point of view, and the formatting rules. The prompt is the same one
 the local model gets, so do not add a title or anything it does not ask for.
 
+Look setting lore up before describing it. For every named place the prompt
+mentions, run `PY -m src.handoff lore "<place>"`: it prints the wiki page's
+summary and the titles of its sections. Ask for more as needed, as often as
+needed:
+
+- `PY -m src.handoff lore "<place>" --query "<words>"` for the sections that
+  match, e.g. a district or a street the story visits;
+- `PY -m src.handoff lore "<a place the page names>"` for nearby places;
+- `--all` for the whole page.
+
+Use the districts, landmarks, people in charge and customs the lookups give.
+Where they say nothing, keep the description general and unnamed rather than
+inventing named places, streets, history or officials. An unnamed tavern
+keeper or a gull on a roof is fine; a named quay is not. A lookup that reports
+no page means the wiki does not cover it: treat it the same way. Only the page
+title reaches the wiki, never campaign content.
+
 `targetWords` is a guide to the story's scale, not a limit. Write the story at
 about that length in one pass, and do not count words, trim, or rewrite it
 afterwards to hit the number: a story somewhat over or under is fine, and the
@@ -76,5 +93,6 @@ then offers to retry it on the local models.
 ## Rules
 
 - Never commit, and never write campaign content into the repository.
-- Only run the hand-off commands above; nothing else is needed.
+- Only run the hand-off commands above (including `lore`); nothing else is
+  needed.
 - One job at a time: finish or fail a claimed job before claiming another.

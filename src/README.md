@@ -42,6 +42,7 @@ src/
 |
 |-- handoff/            # Console jobs handed off to an agent CLI
 |   |-- handoff_client.py     # Claim, prompt, complete, fail (Drupal + console)
+|   |-- lore.py               # Setting-wiki lookups for agent runs
 |   `-- __main__.py           # `python -m src.handoff` - what /ddccs-inbox runs
 |
 |-- relations/          # Story-arc relationship suggestion
@@ -571,7 +572,15 @@ python -m src.handoff list                    # open hand-off jobs
 python -m src.handoff claim <id>              # claim; prints the prompt as JSON
 python -m src.handoff complete <id> --text-file <path> [--message <text>]
 python -m src.handoff fail <id> --reason <text>
+python -m src.handoff lore <page> [--query <words> | --all]   # setting lore
 ```
+
+`lore` reads the campaign-setting wiki (`RAG_WIKI_BASE_URL`) through the RAG
+wiki client, so pages are cached in Drupal and only the page title reaches the
+wiki; `--query` is matched against the cached sections locally. Without
+options it prints the page summary and its section titles, so an agent can
+look up a city, then the districts and nearby places it names, before writing
+about them instead of inventing them.
 
 `claim` builds the prompt before claiming, so an unreachable console leaves the
 job queued rather than claimed and stranded. The prompt comes from the

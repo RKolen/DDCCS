@@ -6,9 +6,12 @@ Usage (from the project root, with the project's virtualenv Python)::
     python -m src.handoff claim <job id>
     python -m src.handoff complete <job id> --text-file <path> [--message <text>]
     python -m src.handoff fail <job id> --reason <text>
+    python -m src.handoff lore <page> [--query <words> | --all]
 
-``claim`` prints the job and the prompt to work it from as JSON. Output is
-ASCII-escaped JSON so it survives any console encoding.
+``claim`` prints the job and the prompt to work it from as JSON. ``lore``
+prints a setting-wiki page: its summary and section titles, the sections
+matching ``--query``, or all of it. Output is ASCII-escaped JSON so it
+survives any console encoding.
 """
 
 import argparse
@@ -27,6 +30,7 @@ from src.handoff.handoff_client import (
     list_waiting,
     prepare_environment,
 )
+from src.handoff.lore import lookup_lore
 from src.utils.file_io import read_text_file
 
 
@@ -85,6 +89,11 @@ def _cmd_fail(args: argparse.Namespace) -> None:
     _print(_job_summary(fail_job(args.job_id, args.reason)))
 
 
+def _cmd_lore(args: argparse.Namespace) -> None:
+    """Print setting lore for a page from the campaign-setting wiki."""
+    _print(lookup_lore(args.page, query=args.query or "", whole=args.all))
+
+
 def _parser() -> argparse.ArgumentParser:
     """Build the argument parser.
 
@@ -110,6 +119,13 @@ def _parser() -> argparse.ArgumentParser:
     fail.add_argument("job_id")
     fail.add_argument("--reason", required=True, help="Why the work could not be finished.")
     fail.set_defaults(run=_cmd_fail)
+
+    lore = commands.add_parser("lore", help="Look a place or topic up on the setting wiki.")
+    lore.add_argument("page", help="Wiki page title, e.g. a city or a district.")
+    pick = lore.add_mutually_exclusive_group()
+    pick.add_argument("--query", help="Words to find; prints the best-matching sections.")
+    pick.add_argument("--all", action="store_true", help="Print every section.")
+    lore.set_defaults(run=_cmd_lore)
 
     return parser
 
