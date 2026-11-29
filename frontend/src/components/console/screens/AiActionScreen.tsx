@@ -22,6 +22,8 @@ import type { AiJob, JobState } from '../../../utils/aiJobs';
 import {
   AGENT_NAME, HANDOFF_CAN_OPEN, handoffCommand, openHandoff, useRunner,
 } from '../../../utils/handoff';
+import { npcsNamedIn } from '../../../utils/npcMentions';
+import type { NpcRecord, PartyMember } from '../../../utils/storyPrompt';
 
 /* ─────────────────────────────────────────────────────────────
    Types
@@ -45,19 +47,6 @@ interface SpotlightValue {
   fixed: string[];
   random: string | null;
   locked: boolean;
-}
-
-interface PartyMember {
-  name: string;
-  characterClass: string | null;
-  role: string | null;
-  pronouns: string | null;
-  species: string | null;
-  lineage: string | null;
-  background: string | null;
-  bonds: string[];
-  personalityTraits: string[];
-  majorPlotActions: string[];
 }
 
 interface ModelSpec {
@@ -464,6 +453,7 @@ interface StoryRequest {
     storyNumber: number;
     partyNames: string[];
     partyMembers: PartyMember[];
+    npcs: NpcRecord[];
     location: string;
     recentStoryTitles: string[];
   };
@@ -518,18 +508,21 @@ function buildStoryRequest(fv: Record<string, string>, cd: ConsoleData, agent: b
     bonds:             c.bonds ?? [],
     personalityTraits: c.personalityTraits ?? [],
     majorPlotActions:  c.majorPlotActions ?? [],
+    crypticInsight:    c.crypticInsight,
   }));
+  const beats = fv.beats ?? '';
 
   return {
     body: {
       campaignName,
       campaignId: campaign?.id ?? '',
-      beats: fv.beats ?? '',
+      beats,
       length: fv.length ?? 'Long (3000)',
       pov: fv.pov ?? 'Omniscient',
       storyNumber: nextNum,
       partyNames: spotlightNames,
       partyMembers,
+      npcs: npcsNamedIn(beats, cd.characters, campaignName),
       location: fv.location ?? '',
       recentStoryTitles: campaignStories.slice(-3).map(s => s.title),
     },

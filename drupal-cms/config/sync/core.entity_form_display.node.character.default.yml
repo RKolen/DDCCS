@@ -26,6 +26,7 @@ dependencies:
     - field.field.node.character.field_campaign
     - field.field.node.character.field_character_type
     - field.field.node.character.field_class
+    - field.field.node.character.field_cryptic_insight
     - field.field.node.character.field_defeat_conditions
     - field.field.node.character.field_encounter_tactics
     - field.field.node.character.field_equipment_items
@@ -97,6 +98,7 @@ third_party_settings:
         - field_ideals
         - field_bonds
         - field_flaws
+        - field_cryptic_insight
       label: 'Character Details'
       region: content
       parent_name: group_details
@@ -477,6 +479,13 @@ content:
         duplicate: duplicate
     third_party_settings:
       conditional_fields: {  }
+  field_cryptic_insight:
+    type: boolean_checkbox
+    weight: 18
+    region: content
+    settings:
+      display_label: true
+    third_party_settings: {  }
   field_defeat_conditions:
     type: text_textarea
     weight: 57

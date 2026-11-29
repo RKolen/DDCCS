@@ -83,6 +83,7 @@ interface FormState {
   tools:     TermRef[];
   factionId: string | null;
   keyTraits: TermRef[];
+  crypticInsight: boolean;
   recurring:        boolean;
   encounterTactics: string[];
   defeatConditions: string[];
@@ -177,6 +178,7 @@ function toForm(char: DrupalCharacter): FormState {
     tools:     char.tools,
     factionId: char.factionId,
     keyTraits: char.keyTraits,
+    crypticInsight: char.crypticInsight,
     recurring:        char.recurring ?? false,
     encounterTactics: char.encounterTactics,
     defeatConditions: char.defeatConditions,
@@ -242,6 +244,7 @@ function buildPatch(form: FormState, char: DrupalCharacter): Record<string, unkn
   scalar('personality', form.personality);
   scalar('notes', form.notes);
   scalar('recurring', form.recurring);
+  scalar('crypticInsight', form.crypticInsight);
   scalar('aiEnabled', form.aiEnabled);
   scalar('aiModel', form.aiModel);
   scalar('aiTemperature', form.aiTemperature);
@@ -663,6 +666,12 @@ function EditForm({ char, data, options, onJump }: EditFormProps): React.ReactEl
             value={form.notes}
             onChange={v => set('notes', v)}
             rows={3}
+          />
+          <BoolField
+            label="Cryptic insight"
+            hint="in stories, may drop cryptic hints about others' secrets; a hint states no fact"
+            value={form.crypticInsight}
+            onChange={v => set('crypticInsight', v)}
           />
         </EditSection>
 

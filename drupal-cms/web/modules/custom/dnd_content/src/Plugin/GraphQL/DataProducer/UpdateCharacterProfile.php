@@ -146,6 +146,8 @@ final class UpdateCharacterProfile extends DataProducerPluginBase implements Con
     // Allegiance and characterisation.
     'faction'   => ['field_faction', 'term_ref', 'factions'],
     'keyTraits' => ['field_key_traits', 'term_ref_multi', 'traits'],
+    // Story licence: may drop cryptic hints in generated stories.
+    'crypticInsight' => ['field_cryptic_insight', 'bool'],
     // Antagonist (NPCs).
     'encounterTactics' => ['field_encounter_tactics', 'text_list'],
     'defeatConditions' => ['field_defeat_conditions', 'text_list'],

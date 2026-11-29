@@ -18,6 +18,23 @@ export interface PartyMember {
   bonds: string[];
   personalityTraits: string[];
   majorPlotActions: string[];
+  /** Licence to drop cryptic hints about others' secrets (field_cryptic_insight). */
+  crypticInsight?: boolean;
+}
+
+/**
+ * An NPC on record whom the beats name, so the writer portrays them from their
+ * record instead of inventing them from the beats alone.
+ */
+export interface NpcRecord {
+  name: string;
+  role: string | null;
+  pronouns: string | null;
+  species: string | null;
+  personalityTraits: string[];
+  keyTraits: string[];
+  /** Prose summary, already clipped to a short length. */
+  personality: string | null;
 }
 
 export interface GenerateStoryBody {
@@ -29,6 +46,8 @@ export interface GenerateStoryBody {
   storyNumber: number;
   partyNames: string[];
   partyMembers?: PartyMember[];
+  /** NPCs on record that the beats mention by name. */
+  npcs?: NpcRecord[];
   location?: string;
   recentStoryTitles: string[];
 }
@@ -64,9 +83,55 @@ function buildPartyLine(body: GenerateStoryBody): string {
   return 'Party composition unknown.';
 }
 
+function buildNpcBlock(n: NpcRecord): string {
+  const header = [n.name, n.species, n.role, n.pronouns ? `(${n.pronouns})` : null]
+    .filter(Boolean).join(' · ');
+  const lines = [header];
+  if (n.personalityTraits.length > 0) lines.push(`  Traits: ${n.personalityTraits.join(', ')}`);
+  if (n.keyTraits.length > 0) lines.push(`  Key traits: ${n.keyTraits.join(', ')}`);
+  if (n.personality) lines.push(`  Personality: ${n.personality}`);
+  return lines.join('\n');
+}
+
+function buildNpcLine(body: GenerateStoryBody): string {
+  const npcs = body.npcs ?? [];
+  if (npcs.length === 0) return '';
+  return `NPCs on record that the beats mention (portray them from these records):\n\n${npcs.map(buildNpcBlock).join('\n\n')}`;
+}
+
+/**
+ * The rules on what the writer may make up.
+ *
+ * Named characters and named places get nothing beyond their records: a vague
+ * bond in a record became a named wife and child once, which then reads as
+ * canon. Knowledge stays in character too, except for characters whose record
+ * grants cryptic insight - they may hint, and a hint establishes no fact.
+ */
+function buildInventionRules(body: GenerateStoryBody): string[] {
+  const rules = [
+    'Stay true to the records above. Do not invent family members, past events, relationships or ' +
+    'history for the named characters and NPCs beyond what is given; where a record is silent, stay ' +
+    'vague. Unnamed extras, passers-by and scenery are fine.',
+    'Do not invent named places, streets, organisations or officials beyond those given here or in ' +
+    'the setting\'s published lore; describe anything else in general, unnamed terms.',
+    'Characters know only what they could plausibly know. No one states another character\'s secrets, ' +
+    'hidden nature or private history.',
+  ];
+  const seers = (body.partyMembers ?? []).filter(m => m.crypticInsight).map(m => m.name);
+  if (seers.length > 0) {
+    rules.push(
+      `Exception: ${seers.join(', ')} may drop cryptic hints about others' secrets and mysteries - an ` +
+      'oblique remark that unsettles or intrigues. A hint never states a concrete fact, and no one else ' +
+      'has this licence.',
+    );
+  }
+  return rules;
+}
+
 export function buildPrompt(body: GenerateStoryBody): string {
   const words = targetWords(body.length);
   const partyLine = buildPartyLine(body);
+  const npcLine = buildNpcLine(body);
   const locationLine = body.location?.trim()
     ? `Setting for this session: ${body.location.trim()}.`
     : '';
@@ -83,12 +148,15 @@ export function buildPrompt(body: GenerateStoryBody): string {
     '',
     partyLine,
   ];
+  if (npcLine) lines.push('', npcLine, '');
   if (locationLine) lines.push(locationLine);
   if (contextLine) lines.push(contextLine);
   lines.push('', povLine, '');
   lines.push(
     'Use the following story beats as your structure (cover all of them):',
     body.beats,
+    '',
+    ...buildInventionRules(body),
     '',
     'Write a compelling, immersive narrative in the style of high fantasy literary fiction. ' +
     'Use markdown headers (### Heading) to separate major scene breaks. ' +

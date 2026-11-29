@@ -181,6 +181,7 @@ export interface RawCharacter {
   abilityScores?:    RawAbilityScores | null;
   characterClasses?: RawClassParagraph[] | null;
   recurring?:        boolean | null;
+  crypticInsight?:   boolean | null;
   species?:          RawTermRef | null;
   lineage?:          RawTermRef | null;
   background?:       RawTermRef | null;
@@ -397,6 +398,7 @@ export function buildConsoleData(data: ConsoleQueryData | null | undefined): Con
       characterType:    n.characterType,
       sourceCharacter:  n.sourceCharacter,
       recurring:        n.recurring ?? null,
+      crypticInsight:   n.crypticInsight ?? false,
       campaign:         n.campaign?.name ?? null,
       campaignId:       n.campaign?.id ?? null,
       path:             n.path,

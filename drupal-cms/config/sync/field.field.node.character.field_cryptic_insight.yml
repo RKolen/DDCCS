@@ -1,0 +1,23 @@
+uuid: cec97de8-3ee1-448b-a52e-58ef116f001d
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.node.field_cryptic_insight
+    - node.type.character
+id: node.character.field_cryptic_insight
+field_name: field_cryptic_insight
+entity_type: node
+bundle: character
+label: 'Cryptic insight'
+description: "May drop cryptic hints about other characters' secrets and mysteries in generated stories. A hint establishes no concrete fact."
+required: false
+translatable: true
+default_value:
+  -
+    value: 0
+default_value_callback: ''
+settings:
+  on_label: 'On'
+  off_label: 'Off'
+field_type: boolean

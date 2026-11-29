@@ -484,6 +484,15 @@ plain **party picker** with every party member ticked, no cap, and no spotlight
 request. Those limits keep a small local model's prompt manageable; an agent
 does not need them. Untick anyone to leave them out.
 
+Whichever runner writes it, the story prompt (`utils/storyPrompt.ts`) carries
+the records of NPCs the beats name - matched by title, first name or nickname
+against the console's character list in `utils/npcMentions.ts`, limited to the
+story's campaign - and rules against invention: no made-up family, history or
+relationships for named characters, no made-up named places or officials, and
+no one knowing what they could not know. A character with **Cryptic insight**
+ticked (`field_cryptic_insight`, in the editor's Roleplay section) is the one
+exception: they may drop cryptic hints, never stated facts.
+
 1. The story request - built by `buildStoryRequest()`, the same body the
    local stream sends - is queued as a `dnd_story_generation` job with
    `runner: "agent"`.

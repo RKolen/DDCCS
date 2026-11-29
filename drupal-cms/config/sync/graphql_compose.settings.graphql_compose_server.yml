@@ -373,6 +373,8 @@ field_config:
         enabled: true
       field_voice_speed:
         enabled: true
+      field_cryptic_insight:
+        enabled: true
     character_analysis:
       field_campaign:
         enabled: true

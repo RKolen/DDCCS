@@ -26,6 +26,7 @@ dependencies:
     - field.field.node.character.field_campaign
     - field.field.node.character.field_character_type
     - field.field.node.character.field_class
+    - field.field.node.character.field_cryptic_insight
     - field.field.node.character.field_defeat_conditions
     - field.field.node.character.field_encounter_tactics
     - field.field.node.character.field_equipment_items
@@ -299,6 +300,7 @@ hidden:
   field_arc_stories: true
   field_arc_summary: true
   field_arc_updated: true
+  field_cryptic_insight: true
   field_defeat_conditions: true
   field_encounter_tactics: true
   field_equipment_items: true

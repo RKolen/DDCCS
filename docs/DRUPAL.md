@@ -54,7 +54,10 @@ Full field sets live in
   `field_personality_traits`, `field_bonds`, `field_ideals`, `field_flaws`,
   `field_major_plot_actions`, `field_relationships`, `field_faction`
   (-> `factions`, cardinality 1), `field_key_traits` (-> `traits`,
-  cardinality -1).
+  cardinality -1), `field_cryptic_insight` (boolean, GraphQL
+  `crypticInsight`: in generated stories this character may drop cryptic
+  hints about others' secrets; a hint establishes no fact, and characters
+  without it are held to what they could know).
   NPCs additionally use `field_recurring` plus the antagonist set
   `field_encounter_tactics`, `field_defeat_conditions`, `field_lair_actions`,
   `field_legendary_actions`, `field_regional_effects` — all `text_list`.

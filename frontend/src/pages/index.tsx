@@ -120,6 +120,7 @@ export const query = graphql`
           characterType
           sourceCharacter
           recurring
+          crypticInsight
           role
           path
           campaign {

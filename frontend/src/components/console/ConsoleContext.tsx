@@ -89,6 +89,12 @@ export interface DrupalCharacter {
    * decide which field groups to offer.
    */
   recurring: boolean | null;
+  /**
+   * field_cryptic_insight. Licence for generated stories: this character may
+   * drop cryptic hints about others' secrets and mysteries. A hint establishes
+   * no concrete fact; everyone else may not know what they could not know.
+   */
+  crypticInsight: boolean;
   campaign: string | null;
   campaignId: string | null;
   path: string | null;
