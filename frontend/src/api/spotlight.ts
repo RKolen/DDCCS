@@ -48,7 +48,7 @@ export default async function handler(
 
   let sidecarRes: Response;
   try {
-    sidecarRes = await fetch(`${sidecarUrl}/spotlight`, {
+    sidecarRes = await fetch(`${sidecarUrl}/eval/spotlight`, {
       method:  'POST',
       headers: sidecarHeaders(),
       body: JSON.stringify({

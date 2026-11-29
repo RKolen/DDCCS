@@ -23,7 +23,7 @@ import {
 import { storyAwaitsReview } from '../../layout/ActivityContext';
 import type { AiJob, JobState } from '../../../utils/aiJobs';
 import {
-  AGENT_NAME, HANDOFF_CAN_OPEN, handoffCommand, openHandoff, useRunner,
+  AGENT_NAME, HANDOFF_CAN_OPEN, handoffCommand, openHandoff, readRunner, useRunner,
 } from '../../../utils/handoff';
 import { npcsNamedIn } from '../../../utils/npcMentions';
 import { splitStoryHooks } from '../../../utils/storyHooks';
@@ -1554,8 +1554,12 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
   }, [actionId, activeCampaignName]);
 
   React.useEffect(() => {
-    // An agent hand-off has no spotlight, so it never asks for scores.
-    if (actionId !== 's-add' || !activeCampaignName || run.handsOff) return;
+    // An agent hand-off has no spotlight, so it never asks for scores. The
+    // stored runner is read here as well: useRunner starts as "local" until
+    // after mount, and that first render used to fire the request anyway.
+    if (actionId !== 's-add' || !activeCampaignName || run.handsOff || readRunner() === 'agent') {
+      return;
+    }
     const partyIds = data.campaigns.find(c => c.name === activeCampaignName)?.currentPartyIds ?? [];
     const partyNames = data.characters
       .filter(c => partyIds.includes(c.id) && c.characterType !== false)
@@ -1888,8 +1892,12 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
   }, [actionId, activeCampaignName]);
 
   React.useEffect(() => {
-    // An agent hand-off has no spotlight, so it never asks for scores.
-    if (actionId !== 's-add' || !activeCampaignName || run.handsOff) return;
+    // An agent hand-off has no spotlight, so it never asks for scores. The
+    // stored runner is read here as well: useRunner starts as "local" until
+    // after mount, and that first render used to fire the request anyway.
+    if (actionId !== 's-add' || !activeCampaignName || run.handsOff || readRunner() === 'agent') {
+      return;
+    }
     const partyIds = data.campaigns.find(c => c.name === activeCampaignName)?.currentPartyIds ?? [];
     const partyNames = data.characters
       .filter(c => partyIds.includes(c.id) && c.characterType !== false)
