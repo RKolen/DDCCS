@@ -238,7 +238,7 @@ Drupal credentials.
 | `resolve-background.ts` | POST | Sidecar | Resolve a background's granted data (skills/feat/abilities/gold/equipment) from the rules wiki (`RAG_RULES_BASE_URL`) |
 | `skill-plan.ts` | POST | Sidecar | Class + species/subspecies plan for the skills step: granted + skill/tool choice groups, class equipment A/B choices (items vs gold), and the subclass choice (from the `class`/`subclasses` taxonomy, template/RAG fallback) |
 | `campaign-party.ts` | POST | Drupal (`addCharacterToCampaign`) | Add a character to a campaign |
-| `create-story.ts` | POST | Drupal (`createStory`, `setSessionSummary`) + LLM | Persist a finished story (with the hooks kept in review, `hooks: string[]`), then (best-effort) summarise the session and refresh the campaign overview |
+| `create-story.ts` | POST | Drupal (`createStory`, `enqueueAiJob`) | Persist a finished story (with the hooks kept in review, `hooks: string[]`), then queue a `dnd_session_summary` job for the recap and campaign overview and return at once (`summaryJobId`, or `summaryWarning` when queueing failed) |
 | `create-story-arc.ts` | POST | Drupal (`createStoryArc`) | Create a story arc for a campaign (`{ campaignId, title, fields? }`). Only campaign + title are required |
 | `update-story-arc.ts` | POST | Drupal (`updateStoryArc`) | PATCH an arc's fields (`{ id, fields }`); only the keys sent are written |
 | `save-arc-relations.ts` | POST | Drupal (`saveStoryArcRelations`) | Replace an arc's party and/or NPC relations; returns the counts Drupal actually saved, since unresolvable pairs are skipped |
@@ -288,7 +288,7 @@ Drupal credentials.
 | `clear-jobs.ts` | POST | Drupal (`clearAiJobs`) | Delete finished jobs, clearing the activity drawer (`{ states? }` -> `{ cleared, kept }`). Terminal states only; a result still awaiting a decision is kept back |
 | `run-arc-analysis.ts` | POST | own API routes + Drupal | Run a character's whole arc analysis server-side (chunk -> analyse -> persist -> synthesize); called by the queued `dnd_arc_analysis` job, which has no browser to loop in |
 | `generate-story-text.ts` | POST | Ollama-compatible LLM | Non-streaming twin of `generate-story.ts` (same prompt via `utils/storyPrompt.ts`), for the queued story job |
-| `store-session-summary.ts` | POST | Ollama-compatible LLM + Drupal (`setSessionSummary`) | Summarise a session and save it in one call, for the queued summary job |
+| `store-session-summary.ts` | POST | Ollama-compatible LLM + Drupal (`setSessionSummary`) | Summarise a session, save it, and refresh the campaign overview (`utils/campaignSummary.ts`), for the summary job `create-story.ts` queues. An overview failure is reported as `overviewError`, not thrown |
 
 `generate-story.ts` streams Server-Sent Events from
 `AI_CREATIVE_BASE_URL/chat/completions`. `spotlight.ts` calls the Python sidecar

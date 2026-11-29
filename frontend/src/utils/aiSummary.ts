@@ -2,8 +2,8 @@
  * Server-only session-summary helpers.
  *
  * Reads AI credentials from `process.env` and is imported exclusively by the
- * `src/api/` serverless functions (create-story, summarize-session,
- * campaign-overview). NEVER import this into a browser component — it would leak
+ * `src/api/` serverless functions (summarize-session, campaign-overview) and
+ * by `campaignSummary.ts` (the queued summary job's store-session-summary). NEVER import this into a browser component — it would leak
  * the LLM credentials and pull node-only code into the bundle.
  *
  * The fast model is used deliberately: summaries must be quick and the large

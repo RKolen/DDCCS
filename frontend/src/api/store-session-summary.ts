@@ -1,13 +1,16 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { summarizeSession } from '../utils/aiSummary';
+import { summariseAndStore } from '../utils/campaignSummary';
 
 /**
- * Summarise a session and store it on the campaign, for the queued summary job.
+ * Summarise a session, store it, and refresh the campaign overview, for the
+ * queued summary job.
  *
- * POST `{ campaignId, storyNumber, storyBody }` -> `{ summary }`. Combines the
- * summarise step (`summarize-session.ts`) with the `setSessionSummary` mutation
- * so a queued job is one call: the worker has nothing to hand back to a browser
- * mid-flight, so the summary is persisted as soon as it exists.
+ * POST `{ campaignId, storyNumber, storyBody }` -> `{ summary, overviewError }`.
+ * `api/create-story.ts` queues the `dnd_session_summary` job after saving a
+ * story, and the job calls this. The worker has nothing to hand back to a
+ * browser mid-flight, so everything is persisted as soon as it exists. A
+ * failed overview refresh is reported in `overviewError` but does not fail the
+ * call: the recap, the part that must land, is stored.
  */
 
 interface StoreSummaryBody {
@@ -15,14 +18,6 @@ interface StoreSummaryBody {
   storyNumber: number;
   storyBody:   string;
 }
-
-const SET_SUMMARY_MUTATION = `
-  mutation SetSessionSummary($campaignId: ID!, $storyNumber: Int!, $summary: String!) {
-    setSessionSummary(campaignId: $campaignId, storyNumber: $storyNumber, summary: $summary) {
-      id
-    }
-  }
-`;
 
 export default async function handler(
   req: GatsbyFunctionRequest,
@@ -54,45 +49,15 @@ export default async function handler(
     return;
   }
 
-  let summary: string;
   try {
-    summary = await summarizeSession(body.storyBody);
+    const stored = await summariseAndStore(drupalUrl, token, {
+      campaignId:  body.campaignId,
+      storyNumber: body.storyNumber,
+      storyBody:   body.storyBody,
+    });
+    res.status(200).json(stored);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     res.status(502).json({ error: message });
-    return;
   }
-
-  const drupalRes = await fetch(`${drupalUrl}/graphql`, {
-    method:  'POST',
-    headers: {
-      Authorization:  `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      Accept:         'application/json',
-    },
-    body: JSON.stringify({
-      query:     SET_SUMMARY_MUTATION,
-      variables: {
-        campaignId:  body.campaignId,
-        storyNumber: body.storyNumber,
-        summary,
-      },
-    }),
-  });
-
-  let payload: { errors?: Array<{ message: string }> };
-  try {
-    payload = (await drupalRes.json()) as { errors?: Array<{ message: string }> };
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    res.status(502).json({ error: `Unreadable response from Drupal: ${detail}` });
-    return;
-  }
-  if (!drupalRes.ok || (payload.errors && payload.errors.length > 0)) {
-    const message = payload.errors?.[0]?.message ?? `Drupal returned ${drupalRes.status}`;
-    res.status(502).json({ error: message });
-    return;
-  }
-
-  res.status(200).json({ summary });
 }

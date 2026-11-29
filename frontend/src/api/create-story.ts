@@ -1,11 +1,18 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import {
-  summarizeSession,
-  synthesizeOverview,
-  htmlToText,
-  readProcessed,
-  type SessionSummary,
-} from '../utils/aiSummary';
+
+/**
+ * Persist a finished story, then queue its session summary.
+ *
+ * POST `{ campaignId, title, body, storyNumber, sessionDate?, hooks? }` ->
+ * Drupal `createStory` -> `{ id, title, path, summaryJobId, summaryWarning }`.
+ *
+ * The session recap and the campaign's story so far used to be written here,
+ * inline, which kept Accept & save waiting minutes on two local-model calls.
+ * They are now a `dnd_session_summary` job (run by the host queue through
+ * `api/store-session-summary.ts`), so this returns as soon as the story
+ * exists and the summary shows up in the activity drawer. Failing to queue it
+ * never fails the save: the story is already written.
+ */
 
 interface CreateStoryBody {
   campaignId:   string;
@@ -28,95 +35,59 @@ interface GraphQlResponse {
   errors?: Array<{ message: string }>;
 }
 
-interface SetSummaryResponse {
-  data?: {
-    setSessionSummary: {
-      sessionSummaries?: Array<{
-        storyNumber: number | null;
-        text?:       Array<{ processed: string }> | { processed: string } | null;
-      }> | null;
-    } | null;
-  };
+interface EnqueueResponse {
+  data?:   { enqueueAiJob: { id: string } | null };
   errors?: Array<{ message: string }>;
 }
 
-const SET_SESSION_SUMMARY_MUTATION = `
-  mutation SetSessionSummary(
-    $campaignId:  ID!
-    $storyNumber: Int!
-    $summary:     String!
-    $overview:    String
-  ) {
-    setSessionSummary(
-      campaignId:  $campaignId
-      storyNumber: $storyNumber
-      summary:     $summary
-      overview:    $overview
-    ) {
-      sessionSummaries {
-        ... on ParagraphSessionSummary {
-          storyNumber
-          text { processed }
-        }
-      }
-    }
+/** The queue job type that summarises a saved session. */
+const SUMMARY_JOB_TYPE = 'dnd_session_summary';
+
+const ENQUEUE_MUTATION = `
+  mutation EnqueueAiJob($type: String!, $payload: String!, $label: String!) {
+    enqueueAiJob(type: $type, payload: $payload, label: $label) { id }
   }
 `;
 
-/** Read the first `processed` value regardless of list/single field shape. */
-async function setSessionSummary(
-  drupalUrl: string,
-  token: string,
-  vars: { campaignId: string; storyNumber: number; summary: string; overview?: string },
-): Promise<SessionSummary[]> {
-  const res = await fetch(`${drupalUrl}/graphql`, {
-    method:  'POST',
-    headers: {
-      Authorization:  `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      Accept:         'application/json',
-    },
-    body: JSON.stringify({ query: SET_SESSION_SUMMARY_MUTATION, variables: vars }),
-  });
-  const payload = (await res.json()) as SetSummaryResponse;
-  if (payload.errors && payload.errors.length > 0) {
-    throw new Error(payload.errors[0].message);
-  }
-  const rows = payload.data?.setSessionSummary?.sessionSummaries ?? [];
-  return rows
-    .filter((r): r is { storyNumber: number; text?: typeof r.text } => r.storyNumber !== null)
-    .map((r) => ({ storyNumber: r.storyNumber, summary: htmlToText(readProcessed(r.text)) }));
-}
-
 /**
- * Summarise the new session and refresh the campaign overview.
+ * Queue the summary job for a saved story.
  *
- * Best-effort: upserts this session's recap, synthesises the "story so far" from
- * every recap, then stores the overview. Any failure is swallowed so story
- * creation still succeeds. Returns a warning string when summarisation fails.
+ * @returns The job id, or an error message when it could not be queued.
  */
-async function refreshCampaignSummary(
+async function queueSessionSummary(
   drupalUrl: string,
   token: string,
   body: CreateStoryBody,
-): Promise<string | null> {
+): Promise<{ jobId: string } | { error: string }> {
   try {
-    const summary = await summarizeSession(body.body);
-    const allSummaries = await setSessionSummary(drupalUrl, token, {
-      campaignId:  body.campaignId,
-      storyNumber: body.storyNumber,
-      summary,
+    const res = await fetch(`${drupalUrl}/graphql`, {
+      method:  'POST',
+      headers: {
+        Authorization:  `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept:         'application/json',
+      },
+      body: JSON.stringify({
+        query:     ENQUEUE_MUTATION,
+        variables: {
+          type:    SUMMARY_JOB_TYPE,
+          label:   `Summary: ${body.title}`,
+          payload: JSON.stringify({
+            campaignId:  body.campaignId,
+            storyNumber: body.storyNumber,
+            storyBody:   body.body,
+          }),
+        },
+      }),
     });
-    const overview = await synthesizeOverview(allSummaries);
-    await setSessionSummary(drupalUrl, token, {
-      campaignId:  body.campaignId,
-      storyNumber: body.storyNumber,
-      summary,
-      overview,
-    });
-    return null;
+    const payload = (await res.json()) as EnqueueResponse;
+    if (payload.errors && payload.errors.length > 0) {
+      return { error: payload.errors[0].message };
+    }
+    const id = payload.data?.enqueueAiJob?.id;
+    return id ? { jobId: id } : { error: 'The queue returned no job' };
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    return { error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -218,9 +189,11 @@ export default async function handler(
     return;
   }
 
-  // Best-effort: generate this session's recap and refresh the campaign
-  // overview. Never let a summarisation failure block story creation.
-  const summaryWarning = await refreshCampaignSummary(drupalUrl, token, body);
-
-  res.status(200).json({ ...story, summaryWarning });
+  // The recap and overview run on the host queue; never block the save on it.
+  const queued = await queueSessionSummary(drupalUrl, token, body);
+  res.status(200).json({
+    ...story,
+    summaryJobId:   'jobId' in queued ? queued.jobId : null,
+    summaryWarning: 'error' in queued ? queued.error : null,
+  });
 }

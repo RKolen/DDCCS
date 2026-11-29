@@ -328,8 +328,9 @@ paragraphs, one per session) and `field_campaign_overview` (-> a single
 paragraph has `field_story_number` (int) + `field_text` (the recap). Exposed as
 `sessionSummaries` (`ParagraphSessionSummary` with `storyNumber` + `text`) and
 `campaignOverview` on `TermCampaign`. Both are written by the
-`setSessionSummary` mutation (see below): `create-story.ts` summarises each new
-session with the fast LLM and refreshes the overview; the gitignored
+`setSessionSummary` mutation (see below): after `create-story.ts` saves a
+story it queues a `dnd_session_summary` job, which summarises the session with
+the fast LLM and refreshes the overview (`store-session-summary.ts`); the gitignored
 `frontend/scripts/backfill-summaries.mjs` backfills existing campaigns.
 
 ### Class grants (`class_grant` paragraph)
@@ -407,7 +408,7 @@ Per-action user writes go through custom GraphQL mutations called from
 | `createStoryArc` | the console's new-series wizard (step 1) |
 | `updateStoryArc` | the wizard's later steps + the arc overview screen |
 | `saveStoryArcRelations` | the party / NPC relation suggestion runs + the relations tabs |
-| `setSessionSummary` | `frontend/src/api/create-story.ts` + `scripts/backfill-summaries.mjs` |
+| `setSessionSummary` | `frontend/src/api/store-session-summary.ts` (the `dnd_session_summary` job `create-story.ts` queues) + `scripts/backfill-summaries.mjs` |
 | `saveCharacterArc` | `frontend/src/api/save-arc.ts` |
 | `createCharacter` | `frontend/src/api/create-character.ts` |
 | `createNpcStub` | `frontend/src/api/create-npc.ts` (NPCs read out of a campaign's session recaps) |

@@ -12,6 +12,7 @@ import * as React from 'react';
 import type { ScreenProps } from '../ScreenRouter';
 import { useConsoleData, storiesForCampaign } from '../ConsoleContext';
 import { Icon, AiTag, SlowTag } from '../atoms';
+import { useTopbar } from '../../layout/TopbarContext';
 
 interface ActionItem {
   id: string;
@@ -69,6 +70,10 @@ const ACTION_GROUPS: ActionGroup[] = [
 export function StorySeriesWorkspaceScreen({ ctx, setCtx }: ScreenProps): React.ReactElement {
   const data         = useConsoleData();
   const campaignName = (ctx.activeCampaignName as string | null | undefined) ?? data.campaigns[0]?.name ?? null;
+  // The topbar owns the active campaign; switching here goes through it so the
+  // chip and every screen follow.
+  const { campaigns, onSwitchCampaign } = useTopbar();
+  const [switching, setSwitching] = React.useState(false);
 
   const stories = campaignName
     ? storiesForCampaign(data, campaignName)
@@ -98,8 +103,33 @@ export function StorySeriesWorkspaceScreen({ ctx, setCtx }: ScreenProps): React.
           )}
         </div>
         <div className="series-head-actions">
-          <button type="button" className="ghost-btn">Switch series</button>
-          <button type="button" className="primary-btn">
+          {switching ? (
+            <select
+              className="ghost-btn"
+              autoFocus
+              value={campaignName ?? ''}
+              onChange={(e) => { onSwitchCampaign(e.target.value); setSwitching(false); }}
+              onBlur={() => { setSwitching(false); }}
+              aria-label="Switch series"
+            >
+              {campaigns.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+            </select>
+          ) : (
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={() => { setSwitching(true); }}
+              disabled={campaigns.length < 2}
+              title={campaigns.length < 2 ? 'Only one campaign' : 'Pick another campaign'}
+            >
+              Switch series
+            </button>
+          )}
+          <button
+            type="button"
+            className="primary-btn"
+            onClick={() => { setCtx({ ...ctx, workSeriesAction: 's-add' }); }}
+          >
             <Icon name="plus" size={11} /><Icon name="sparkle" size={11} /> New story
           </button>
         </div>
