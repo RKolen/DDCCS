@@ -81,6 +81,8 @@ export interface ActivityTarget {
   charIdx?: number;
   /** True when the target roster is the NPC one rather than the party. */
   npcMode?: boolean;
+  /** The series-workspace action to open, e.g. 's-add' for story review. */
+  workSeriesAction?: string;
 }
 
 export interface ActivityItem {

@@ -49,6 +49,8 @@ interface StatelyLedgerProps {
   initialStoryId?: string;
   /** Queued job the activity bar asked the landing screen to pick back up. */
   initialJobId?: string;
+  /** Series-workspace action to open on, from an `?action=` deep link. */
+  initialAction?: string;
   liveData?: ConsoleData;
 }
 
@@ -59,6 +61,7 @@ export function StatelyLedger({
   initialCharId,
   initialStoryId,
   initialJobId,
+  initialAction,
   liveData,
 }: StatelyLedgerProps): React.ReactElement {
   const [activeSection, setActiveSection] = React.useState<MenuSection['id']>(initialSection);
@@ -74,6 +77,7 @@ export function StatelyLedger({
     editCharId: initialCharId,
     storyId: initialStoryId,
     reviewJobId: initialJobId,
+    workSeriesAction: initialAction,
     npcMode: initialSection === 'npcs',
   });
 
@@ -138,6 +142,7 @@ export function StatelyLedger({
       storyIdx: storyIdx >= 0 ? storyIdx : current.storyIdx,
       storyId: item.subjectId,
       reviewJobId: item.jobId,
+      workSeriesAction: item.target?.workSeriesAction ?? current.workSeriesAction,
     }));
     setActiveSection(item.target.sectionId);
     setActiveItem(item.target.itemId);

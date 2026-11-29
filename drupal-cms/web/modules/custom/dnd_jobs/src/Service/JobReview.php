@@ -64,12 +64,14 @@ final class JobReview {
    * the relation tables, a drafted arc into its form - and the operator saves
    * from there, through the ordinary write paths. Accepting one of these is
    * therefore only a bookkeeping flip, so the activity bar stops offering a
-   * decision that has already been made.
+   * decision that has already been made. A generated story is the same: the
+   * console saves it through createStory, with the hooks the operator kept.
    */
   private const CONSOLE_APPLIED_TYPES = [
     'dnd_arc_relations',
     'dnd_arc_backfill',
     'dnd_story_events',
+    'dnd_story_generation',
   ];
 
   /**

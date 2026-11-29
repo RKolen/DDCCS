@@ -238,7 +238,7 @@ Drupal credentials.
 | `resolve-background.ts` | POST | Sidecar | Resolve a background's granted data (skills/feat/abilities/gold/equipment) from the rules wiki (`RAG_RULES_BASE_URL`) |
 | `skill-plan.ts` | POST | Sidecar | Class + species/subspecies plan for the skills step: granted + skill/tool choice groups, class equipment A/B choices (items vs gold), and the subclass choice (from the `class`/`subclasses` taxonomy, template/RAG fallback) |
 | `campaign-party.ts` | POST | Drupal (`addCharacterToCampaign`) | Add a character to a campaign |
-| `create-story.ts` | POST | Drupal (`createStory`, `setSessionSummary`) + LLM | Persist a finished story, then (best-effort) summarise the session and refresh the campaign overview |
+| `create-story.ts` | POST | Drupal (`createStory`, `setSessionSummary`) + LLM | Persist a finished story (with the hooks kept in review, `hooks: string[]`), then (best-effort) summarise the session and refresh the campaign overview |
 | `create-story-arc.ts` | POST | Drupal (`createStoryArc`) | Create a story arc for a campaign (`{ campaignId, title, fields? }`). Only campaign + title are required |
 | `update-story-arc.ts` | POST | Drupal (`updateStoryArc`) | PATCH an arc's fields (`{ id, fields }`); only the keys sent are written |
 | `save-arc-relations.ts` | POST | Drupal (`saveStoryArcRelations`) | Replace an arc's party and/or NPC relations; returns the counts Drupal actually saved, since unresolvable pairs are skipped |
@@ -283,7 +283,7 @@ Drupal credentials.
 | `enqueue-job.ts` | POST | Drupal (`enqueueAiJob`) | Queue a heavy AI job (`{ type, payload, label, runner? }`) and return its id immediately; nothing runs during the call. `runner: "agent"` hands it to an agent CLI instead of the local job loop |
 | `handoff-prompt.ts` | POST | none (pure) | Build the prompt a handed-off job should be worked from (`{ type, request }` -> `{ prompt, targetWords, result }`), using the same helper as the local runner; called by `src/handoff/` from the agent. Story generation only for now |
 | `job-status.ts` | GET | Drupal (`aiJob` / `aiJobs`) | Poll one job (`?id=`) or list recent ones (`?states=queued,processing&limit=`) for the activity drawer |
-| `resolve-job.ts` | POST | Drupal (`resolveAiJob`) | Accept (`{ id, accepted: true }`) or discard a finished job's result. Accepting a portrait job is what points `field_image` at the render; discarding leaves the character alone and keeps the media in the library |
+| `resolve-job.ts` | POST | Drupal (`resolveAiJob`) | Accept (`{ id, accepted: true }`) or discard a finished job's result. Accepting a portrait job is what points `field_image` at the render; discarding leaves the character alone and keeps the media in the library. For a story job it is bookkeeping only: the console saves the story itself |
 | `requeue-job.ts` | POST | Drupal (`requeueAiJob`) | Put a stalled job back on the queue (`{ id, runner? }`); for a job whose worker died mid-run. Drupal cron does this automatically once a lease expires. With `runner` it also moves the job: **Retry locally** on a failed hand-off sends `runner: "local"` |
 | `clear-jobs.ts` | POST | Drupal (`clearAiJobs`) | Delete finished jobs, clearing the activity drawer (`{ states? }` -> `{ cleared, kept }`). Terminal states only; a result still awaiting a decision is kept back |
 | `run-arc-analysis.ts` | POST | own API routes + Drupal | Run a character's whole arc analysis server-side (chunk -> analyse -> persist -> synthesize); called by the queued `dnd_arc_analysis` job, which has no browser to loop in |
@@ -493,6 +493,13 @@ no one knowing what they could not know. A character with **Cryptic insight**
 ticked (`field_cryptic_insight`, in the editor's Roleplay section) is the one
 exception: they may drop cryptic hints, never stated facts.
 
+Where the beats leave a plot gap the writer may fill it, but it lists each
+such decision (and any lore a cryptic hint implies) after the story under a
+`PROPOSED HOOKS:` line. `utils/storyHooks.ts` splits that section off; review
+shows the story without it and each hook with a checkbox, unticked by default.
+Accept & save sends the story and the ticked hooks to `api/create-story`,
+which stores them in the story's `field_story_hooks`, one value per hook.
+
 1. The story request - built by `buildStoryRequest()`, the same body the
    local stream sends - is queued as a `dnd_story_generation` job with
    `runner: "agent"`.
@@ -508,8 +515,13 @@ exception: they may drop cryptic hints, never stated facts.
 Nothing works the job until you start the agent. Cancelling only stops the
 screen waiting; the job stays in the activity drawer, which offers **Open
 `<agent>`** while a hand-off is open (when the agent has a link) and **Retry
-locally** when one failed. A hand-off completed after you left the story
-screen has no screen to review it on yet - stay on the screen until it lands.
+locally** when one failed. A story job finished while the screen was closed
+(left, reloaded, or the dev server restarted) shows **Review result** in the
+activity drawer: it opens the story screen with the job's text in review, and
+Accept & save writes it to the campaign and story number it was written for.
+Story results carry `review: pending` like the other reviewable jobs; saving
+marks the job accepted and **Discard** marks it discarded, so the row goes away
+and clearing finished jobs keeps an undecided story until then.
 
 #### Results are reviewed, never auto-applied
 

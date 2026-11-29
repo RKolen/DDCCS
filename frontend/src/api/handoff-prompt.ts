@@ -81,6 +81,8 @@ function storyPrompt(request: Record<string, unknown>): HandoffPrompt | string {
     result:      {
       campaignId:  request.campaignId ?? null,
       storyNumber: request.storyNumber ?? null,
+      // Same marker the local story job stores: the result waits for review.
+      review:      'pending',
     },
   };
 }

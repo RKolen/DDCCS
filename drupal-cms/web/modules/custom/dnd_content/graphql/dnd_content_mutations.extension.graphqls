@@ -224,6 +224,8 @@ extend type Mutation {
     storyNumber: Int!
     "Session date in YYYY-MM-DD format. Defaults to today."
     sessionDate: String
+    "Plot hooks kept in review, one per field_story_hooks value."
+    hooks: [String!]
   ): NodeStory
 
   """

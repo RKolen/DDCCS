@@ -38,6 +38,7 @@ function deepLink(search: string): {
   charId?: string;
   storyId?: string;
   jobId?: string;
+  action?: string;
 } {
   const params  = new URLSearchParams(search);
   const wanted  = params.get('section');
@@ -53,6 +54,7 @@ function deepLink(search: string): {
     charId:  params.get('char') ?? undefined,
     storyId: params.get('story') ?? undefined,
     jobId:   params.get('job') ?? undefined,
+    action:  params.get('action') ?? undefined,
   };
 }
 
@@ -78,6 +80,7 @@ const IndexPage: React.FC<PageProps<ConsoleQueryData>> = ({ data, location }) =>
       initialCharId={link.charId}
       initialStoryId={link.storyId}
       initialJobId={link.jobId}
+      initialAction={link.action}
       liveData={liveData}
     />
   );

@@ -17,12 +17,17 @@ import type { ScreenProps } from '../ScreenRouter';
 import { Icon, AiTag, SlowTag, Spinner } from '../atoms';
 import { useConsoleData } from '../ConsoleContext';
 import type { ConsoleData } from '../ConsoleContext';
-import { enqueueJob, jobResult, useJobPolling, JOB_TYPES } from '../../../utils/aiJobs';
+import {
+  enqueueJob, fetchJob, jobResult, resolveJob, useJobPolling, JOB_TYPES,
+} from '../../../utils/aiJobs';
+import { storyAwaitsReview } from '../../layout/ActivityContext';
 import type { AiJob, JobState } from '../../../utils/aiJobs';
 import {
   AGENT_NAME, HANDOFF_CAN_OPEN, handoffCommand, openHandoff, useRunner,
 } from '../../../utils/handoff';
 import { npcsNamedIn } from '../../../utils/npcMentions';
+import { splitStoryHooks } from '../../../utils/storyHooks';
+import { refreshAndReload } from '../../../utils/refreshContent';
 import type { NpcRecord, PartyMember } from '../../../utils/storyPrompt';
 
 /* ─────────────────────────────────────────────────────────────
@@ -437,9 +442,24 @@ interface AiRunState {
   handoff: HandoffRun | null;
   /** True when Run will hand the story off instead of streaming it locally. */
   handsOff: boolean;
+  /**
+   * The queued job the shown text came from (a hand-off, or a finished story
+   * reopened from the activity bar), with the campaign and story number it was
+   * written for. Null for a story streamed on this screen.
+   */
+  resultJob: ResultJob | null;
   start: () => void;
   cancel: () => void;
   reset: () => void;
+  /** Throw the result away; a queued result is marked discarded. */
+  discard: () => void;
+}
+
+/** A finished story job whose text is in review. */
+interface ResultJob {
+  id: string;
+  campaignId: string | null;
+  storyNumber: number | null;
 }
 
 /** What one story run asks for, the same whichever runner writes it. */
@@ -534,6 +554,7 @@ function useAiRun(
   actionId: string,
   formValuesRef: React.MutableRefObject<Record<string, string>>,
   consoleDataRef: React.MutableRefObject<ConsoleData>,
+  reviewJobId: string | null,
 ): AiRunState {
   const preset = ACTION_PRESETS[actionId];
   const totalDuration = preset?.duration ?? 10000;
@@ -550,6 +571,7 @@ function useAiRun(
   const [events, setEvents] = React.useState<EventEntry[]>([]);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [handoffId, setHandoffId] = React.useState<string | null>(null);
+  const [resultJob, setResultJob] = React.useState<ResultJob | null>(null);
   const timerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
   const [runner] = useRunner();
@@ -577,12 +599,18 @@ function useAiRun(
       setPhase('setup');
       return;
     }
-    const text = jobResult<{ text?: string }>(job)?.text?.trim() ?? '';
+    const result = jobResult<{ text?: string; campaignId?: string; storyNumber?: number }>(job);
+    const text = result?.text?.trim() ?? '';
     if (text === '') {
       setErrorMsg(`${AGENT_NAME} finished the job but returned no story text.`);
       setPhase('setup');
       return;
     }
+    setResultJob({
+      id: job.id,
+      campaignId: result?.campaignId ?? null,
+      storyNumber: typeof result?.storyNumber === 'number' ? result.storyNumber : null,
+    });
     setStreamed(text);
     setTokens(Math.floor(text.length / 4.5));
     setProgress(1);
@@ -590,6 +618,20 @@ function useAiRun(
   }, []);
 
   const handoffJob = useJobPolling(handoffId, onHandoffFinish);
+
+  // A story finished while this screen was closed comes back through the
+  // activity bar's "Review result", which opens the screen with the job id.
+  // Load it once; a job already saved or discarded is left alone.
+  const loadedReviewRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!isReal || !reviewJobId || loadedReviewRef.current === reviewJobId) return undefined;
+    loadedReviewRef.current = reviewJobId;
+    let alive = true;
+    void fetchJob(reviewJobId).then((job) => {
+      if (alive && job !== null && storyAwaitsReview(job)) onHandoffFinish(job);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [isReal, reviewJobId, onHandoffFinish]);
   const handoff: HandoffRun | null = handoffId === null
     ? null
     : { jobId: handoffId, state: handoffJob?.state ?? 'queued' };
@@ -597,6 +639,7 @@ function useAiRun(
   const start = React.useCallback((): void => {
     stopTimer();
     setHandoffId(null);
+    setResultJob(null);
     setPhase('running');
     setStreamed('');
     setProgress(0);
@@ -764,14 +807,22 @@ function useAiRun(
   const reset = React.useCallback((): void => {
     stopTimer();
     setHandoffId(null);
+    setResultJob(null);
     setPhase('setup');
     setStreamed('');
     setErrorMsg(null);
   }, []);
 
+  // Discarding a queued result marks it discarded, so the activity bar stops
+  // offering it. Best effort: the screen clears either way.
+  const discard = React.useCallback((): void => {
+    if (resultJob !== null) void resolveJob(resultJob.id, false).catch(() => undefined);
+    reset();
+  }, [resultJob, reset]);
+
   return {
     phase, streamed, progress, elapsed, tokens, tokensPerSec, events, errorMsg,
-    handoff, handsOff, start, cancel, reset,
+    handoff, handsOff, resultJob, start, cancel, reset, discard,
   };
 }
 
@@ -1164,6 +1215,59 @@ function renderInline(s: string): React.ReactNode[] {
   return parts;
 }
 
+interface HookReviewState {
+  /** The story text without its proposed-hooks section. */
+  story: string;
+  /** The hooks the writer proposed. */
+  hooks: string[];
+  /** The hooks the user ticked to keep. */
+  kept: string[];
+  toggle: (hook: string) => void;
+}
+
+/**
+ * Split a finished result into story and proposed hooks, and track which
+ * hooks the user keeps. Nothing is kept until ticked, so no plot decision the
+ * writer made becomes canon by default; a new result starts unticked again.
+ */
+function useHookReview(text: string): HookReviewState {
+  const { story, hooks } = React.useMemo(() => splitStoryHooks(text), [text]);
+  const [kept, setKept] = React.useState<string[]>([]);
+  React.useEffect(() => { setKept([]); }, [text]);
+  const toggle = (hook: string): void => {
+    setKept(k => (k.includes(hook) ? k.filter(h => h !== hook) : [...k, hook]));
+  };
+  return { story, hooks, kept, toggle };
+}
+
+interface HookReviewProps {
+  review: HookReviewState;
+}
+
+/** The proposed hooks, each with a box to keep it as a story hook. */
+function HookReview({ review }: HookReviewProps): React.ReactElement | null {
+  if (review.hooks.length === 0) return null;
+  return (
+    <div className="hook-review">
+      <h4>Proposed hooks</h4>
+      <p className="ai-form-tip">
+        Plot gaps the writer filled. Tick the ones to keep as story hooks for later sessions;
+        the rest are dropped. The story text itself is saved as written.
+      </p>
+      {review.hooks.map(hook => (
+        <label key={hook}>
+          <input
+            type="checkbox"
+            checked={review.kept.includes(hook)}
+            onChange={() => { review.toggle(hook); }}
+          />
+          <span>{hook}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function AiStreamBody({ text, caret }: StreamBodyProps): React.ReactElement {
   const blocks = text.split(/\n{2,}/).filter(Boolean);
   return (
@@ -1225,7 +1329,11 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
   formValuesRef.current = formValues;
   const consoleDataRef = React.useRef(data);
   consoleDataRef.current = data;
-  const run = useAiRun(actionId, formValuesRef, consoleDataRef);
+  const run = useAiRun(
+    actionId, formValuesRef, consoleDataRef,
+    typeof ctx.reviewJobId === 'string' ? ctx.reviewJobId : null,
+  );
+  const review = useHookReview(run.phase === 'done' ? run.streamed : '');
 
   React.useEffect(() => {
     if (actionId === 's-add' && activeCampaignName) {
@@ -1314,16 +1422,21 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
     }
     const fv = formValuesRef.current;
     const cd = consoleDataRef.current;
-    const campaignName = fv.series || activeCampaignName;
-    const campaign = cd.campaigns.find(c => c.name === campaignName);
+    // A queued result is saved to the campaign and number it was written for,
+    // whatever the form shows now; a story streamed here follows the form.
+    const job = run.resultJob;
+    const campaign = job?.campaignId
+      ? cd.campaigns.find(c => c.id === job.campaignId)
+      : cd.campaigns.find(c => c.name === (fv.series || activeCampaignName));
+    const campaignName = campaign?.name ?? (fv.series || activeCampaignName);
     if (!campaign?.id) {
       setToast({ tag: 'Error: campaign not found', path: '' });
       setTimeout(() => { setToast(null); }, 4200);
       return;
     }
     const storyNums = cd.stories.filter(s => s.campaign === campaignName).map(s => s.storyNumber ?? 0);
-    const nextNum = storyNums.length > 0 ? Math.max(...storyNums) + 1 : 1;
-    const storyTitle = extractStoryTitle(run.streamed, `Session ${nextNum}`);
+    const nextNum = job?.storyNumber ?? (storyNums.length > 0 ? Math.max(...storyNums) + 1 : 1);
+    const storyTitle = extractStoryTitle(review.story, `Session ${nextNum}`);
     setAccepting(true);
     try {
       const res = await fetch('/api/create-story', {
@@ -1332,7 +1445,8 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
         body: JSON.stringify({
           campaignId: campaign.id,
           title: storyTitle,
-          body: run.streamed,
+          body: review.story,
+          hooks: review.kept,
           storyNumber: nextNum,
           sessionDate: new Date().toISOString().slice(0, 10),
         }),
@@ -1343,8 +1457,10 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
         setTimeout(() => { setToast(null); }, 4200);
       } else {
         const story = (await res.json()) as { id: string; title: string; path: string | null };
+        // Mark the queued result saved so the activity bar stops offering it.
+        if (job !== null) await resolveJob(job.id, true).catch(() => undefined);
         setToast({ tag: `Saved: ${storyTitle}`, path: story.path ?? `campaigns/${campaignName}/` });
-        setTimeout(() => { window.location.reload(); }, 2000);
+        void refreshAndReload(2000);
       }
     } catch (err: unknown) {
       setToast({ tag: `Error: ${String(err)}`, path: '' });
@@ -1467,8 +1583,13 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
               )
             ) : run.handoff !== null ? (
               <HandoffWaiting handoff={run.handoff} />
+            ) : run.phase === 'done' ? (
+              <>
+                <AiStreamBody text={review.story} caret={false} />
+                <HookReview review={review} />
+              </>
             ) : (
-              <AiStreamBody text={run.streamed} caret={run.phase === 'running'} />
+              <AiStreamBody text={run.streamed} caret />
             )}
           </div>
 
@@ -1487,7 +1608,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
                 </span>
               </div>
               <div className="ai-result-foot-right">
-                <button type="button" className="ghost-btn" onClick={run.reset}>Discard</button>
+                <button type="button" className="ghost-btn" onClick={run.discard}>Discard</button>
                 <button type="button" className="ghost-btn" onClick={run.start}>
                   <Icon name="sparkle" size={11} /> Regenerate
                 </button>
@@ -1496,7 +1617,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
                     type="button"
                     className="ai-accept-btn"
                     onClick={() => { void onAccept(); }}
-                    disabled={accepting || !run.streamed.trim()}
+                    disabled={accepting || !review.story.trim()}
                   >
                     {accepting ? <Spinner /> : <Icon name="plus" size={11} />}
                     {accepting ? ' Saving…' : ' Accept & save'}
@@ -1539,7 +1660,11 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
   formValuesRef.current = formValues;
   const consoleDataRef = React.useRef(data);
   consoleDataRef.current = data;
-  const run = useAiRun(actionId, formValuesRef, consoleDataRef);
+  const run = useAiRun(
+    actionId, formValuesRef, consoleDataRef,
+    typeof ctx.reviewJobId === 'string' ? ctx.reviewJobId : null,
+  );
+  const review = useHookReview(run.phase === 'done' ? run.streamed : '');
 
   React.useEffect(() => {
     if (actionId === 's-add' && activeCampaignName) {
@@ -1628,16 +1753,21 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
     }
     const fv = formValuesRef.current;
     const cd = consoleDataRef.current;
-    const campaignName = fv.series || activeCampaignName;
-    const campaign = cd.campaigns.find(c => c.name === campaignName);
+    // A queued result is saved to the campaign and number it was written for,
+    // whatever the form shows now; a story streamed here follows the form.
+    const job = run.resultJob;
+    const campaign = job?.campaignId
+      ? cd.campaigns.find(c => c.id === job.campaignId)
+      : cd.campaigns.find(c => c.name === (fv.series || activeCampaignName));
+    const campaignName = campaign?.name ?? (fv.series || activeCampaignName);
     if (!campaign?.id) {
       setToast({ tag: 'Error: campaign not found', path: '' });
       setTimeout(() => { setToast(null); }, 4200);
       return;
     }
     const storyNums = cd.stories.filter(s => s.campaign === campaignName).map(s => s.storyNumber ?? 0);
-    const nextNum = storyNums.length > 0 ? Math.max(...storyNums) + 1 : 1;
-    const storyTitle = extractStoryTitle(run.streamed, `Session ${nextNum}`);
+    const nextNum = job?.storyNumber ?? (storyNums.length > 0 ? Math.max(...storyNums) + 1 : 1);
+    const storyTitle = extractStoryTitle(review.story, `Session ${nextNum}`);
     setAccepting(true);
     try {
       const res = await fetch('/api/create-story', {
@@ -1646,7 +1776,8 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
         body: JSON.stringify({
           campaignId: campaign.id,
           title: storyTitle,
-          body: run.streamed,
+          body: review.story,
+          hooks: review.kept,
           storyNumber: nextNum,
           sessionDate: new Date().toISOString().slice(0, 10),
         }),
@@ -1657,8 +1788,10 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
         setTimeout(() => { setToast(null); }, 4200);
       } else {
         const story = (await res.json()) as { id: string; title: string; path: string | null };
+        // Mark the queued result saved so the activity bar stops offering it.
+        if (job !== null) await resolveJob(job.id, true).catch(() => undefined);
         setToast({ tag: `Saved: ${storyTitle}`, path: story.path ?? `campaigns/${campaignName}/` });
-        setTimeout(() => { window.location.reload(); }, 2000);
+        void refreshAndReload(2000);
       }
     } catch (err: unknown) {
       setToast({ tag: `Error: ${String(err)}`, path: '' });
@@ -1820,7 +1953,8 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
                 </div>
               </header>
               <div className="forge-artifact-body">
-                <AiStreamBody text={run.streamed} caret={false} />
+                <AiStreamBody text={review.story} caret={false} />
+                <HookReview review={review} />
               </div>
               <div className="ai-result-foot">
                 <div className="ai-result-foot-left">
@@ -1836,7 +1970,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
                   </span>
                 </div>
                 <div className="ai-result-foot-right">
-                  <button type="button" className="ghost-btn" onClick={run.reset}>Discard</button>
+                  <button type="button" className="ghost-btn" onClick={run.discard}>Discard</button>
                   <button type="button" className="ghost-btn" onClick={run.start}>
                     <Icon name="sparkle" size={11} /> Regenerate
                   </button>
@@ -1845,7 +1979,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
                       type="button"
                       className="ai-accept-btn"
                       onClick={() => { void onAccept(); }}
-                      disabled={accepting || !run.streamed.trim()}
+                      disabled={accepting || !review.story.trim()}
                     >
                       {accepting ? <Spinner /> : <Icon name="plus" size={11} />}
                       {accepting ? ' Saving…' : ' Accept & save'}

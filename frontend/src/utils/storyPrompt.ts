@@ -7,6 +7,8 @@
  * lives here rather than in either endpoint.
  */
 
+import { hooksInstruction } from './storyHooks';
+
 export interface PartyMember {
   name: string;
   characterClass: string | null;
@@ -157,6 +159,8 @@ export function buildPrompt(body: GenerateStoryBody): string {
     body.beats,
     '',
     ...buildInventionRules(body),
+    '',
+    ...hooksInstruction(),
     '',
     'Write a compelling, immersive narrative in the style of high fantasy literary fiction. ' +
     'Use markdown headers (### Heading) to separate major scene breaks. ' +

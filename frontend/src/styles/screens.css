@@ -259,6 +259,25 @@
 .toggle-row > small { flex-basis: 100%; }
 .toggle-row .toggle { flex-shrink: 0; }
 
+/* Proposed plot hooks under a generated story: one checkbox per hook. */
+.hook-review {
+  margin-top: 18px;
+  padding: 12px 14px;
+  background: var(--canvas-soft);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+}
+.hook-review h4 { margin: 0 0 4px; }
+.hook-review .ai-form-tip { margin: 0 0 8px; }
+.hook-review label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.hook-review input { margin-top: 3px; flex-shrink: 0; accent-color: var(--brass); }
+
 .slider-row { display: flex; align-items: center; gap: 12px; }
 .slider-row input[type="range"] { flex: 1; accent-color: var(--brass); }
 .slider-val { color: var(--brass-bright); min-width: 50px; text-align: right; }

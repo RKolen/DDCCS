@@ -13,6 +13,8 @@ interface CreateStoryBody {
   body:         string;
   storyNumber:  number;
   sessionDate?: string;
+  /** Proposed hooks the user kept in review; stored in field_story_hooks. */
+  hooks?:       string[];
 }
 
 interface StoryResult {
@@ -125,6 +127,7 @@ const CREATE_STORY_MUTATION = `
     $body:        String!
     $storyNumber: Int!
     $sessionDate: String
+    $hooks:       [String!]
   ) {
     createStory(
       campaignId:  $campaignId
@@ -132,6 +135,7 @@ const CREATE_STORY_MUTATION = `
       body:        $body
       storyNumber: $storyNumber
       sessionDate: $sessionDate
+      hooks:       $hooks
     ) {
       id
       title
@@ -185,6 +189,7 @@ export default async function handler(
           body:        body.body,
           storyNumber: body.storyNumber,
           sessionDate: body.sessionDate ?? new Date().toISOString().slice(0, 10),
+          hooks:       (body.hooks ?? []).map(h => String(h).trim()).filter(Boolean),
         },
       }),
     });

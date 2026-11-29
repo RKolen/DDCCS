@@ -14,6 +14,7 @@ import { useConsoleData, playerCharacters, npcCharacters } from '../ConsoleConte
 import type { DrupalCharacter, DrupalCampaign } from '../ConsoleContext';
 import { drupalAdminUrl } from '../../../utils/drupalLinks';
 import { AddCharacterModal } from './AddCharacterModal';
+import { refreshAndReload } from '../../../utils/refreshContent';
 
 /** "Ranger (Hunter)", or "Ranger 3 / Rogue 2" for a multiclass. */
 function classLine(char: DrupalCharacter): string | null {
@@ -121,7 +122,7 @@ export function CharacterListScreen({ ctx }: ScreenProps): React.ReactElement {
       campaignId={activeCampaign.id}
       campaignName={activeCampaign.name}
       available={available}
-      onAdded={() => { setShowModal(false); window.location.reload(); }}
+      onAdded={() => { setShowModal(false); void refreshAndReload(); }}
       onClose={() => setShowModal(false)}
     />
   );

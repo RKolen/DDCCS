@@ -73,7 +73,9 @@ Full field sets live in
   `drupal-cms/scripts/widen_personality_fields.php`; the GraphQL type is
   `[Text!]` either way, so nothing downstream changed.
 - **story** — `field_body`, `field_story_number`, `field_campaign`,
-  `field_session_date`, `field_session_results`, `field_story_hooks`,
+  `field_session_date`, `field_session_results`, `field_story_hooks`
+  (unlimited, one value per hook; `createStory`'s `hooks` argument fills it
+  with the proposed hooks the user kept in the console's review),
   `field_locations`, `field_npcs`, `field_story_tags`, `field_story_arc`
   (-> the `story_arc` node this story belongs to), `field_characters_present`
   (-> `character` nodes). `field_characters_present` is **optional and means
@@ -401,7 +403,7 @@ Per-action user writes go through custom GraphQL mutations called from
 | -------- | --------- |
 | `createCampaign` | `frontend/src/api/campaigns.ts` |
 | `addCharacterToCampaign` | `frontend/src/api/campaign-party.ts` |
-| `createStory` | `frontend/src/api/create-story.ts` |
+| `createStory` (optional `hooks: [String!]` -> `field_story_hooks`) | `frontend/src/api/create-story.ts` |
 | `createStoryArc` | the console's new-series wizard (step 1) |
 | `updateStoryArc` | the wizard's later steps + the arc overview screen |
 | `saveStoryArcRelations` | the party / NPC relation suggestion runs + the relations tabs |
@@ -596,6 +598,10 @@ that generate content therefore store the output and mark the result
 - `accepted: false` - nothing on the node changes and the result is marked
   `discarded`. The media stays in the library, so a discarded render is still
   selectable from the portrait picker later.
+- `dnd_story_generation` (local or agent hand-off) also stores
+  `review: pending`, but accepting it is bookkeeping only: the console saves
+  the story itself through `createStory` and then resolves the job, so the
+  activity drawer stops offering **Review result**.
 
 Either way the decision lives on the job (`JobQueue::updateResult()` rewrites the
 payload), which is what lets the console's activity drawer show what still needs

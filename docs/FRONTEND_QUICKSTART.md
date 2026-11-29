@@ -171,13 +171,17 @@ Each task maps to a page and the serverless function or service behind it.
 
 **Try it:** open the story forge, pick a campaign and party, enter beats, and
 generate — text streams in live from the LLM. Save it, and it is written to
-Drupal via `createStory`; the new story appears on the Stories page after
-Gatsby's refetch (every 30 seconds by default, `DRUPAL_REFETCH_INTERVAL` in
-`frontend/.env.development`) or a restart of the dev server.
+Drupal via `createStory`, and the console pushes `/__refresh` so the new story
+appears after the reload. Gatsby also refetches Drupal on a timer (every 30
+seconds by default, `DRUPAL_REFETCH_INTERVAL` in `frontend/.env.development`),
+which picks up edits made directly in Drupal.
 
 If the dev server dies with "JavaScript heap out of memory" during a long
-session, raise `DRUPAL_REFETCH_INTERVAL` (each refetch rebuilds the stitched
-schema) and, with `start.ps1`, set `GATSBY_MAX_OLD_SPACE_MB` in the root
+session, set `DRUPAL_REFETCH_INTERVAL=0`: every refetch rebuilds the stitched
+schema and leaks memory (measured at a few hundred MB each on a full
+campaign), while console saves still push `/__refresh`. With the timer off,
+an edit made directly in Drupal shows after a restart. With `start.ps1` you
+can also raise the heap ceiling with `GATSBY_MAX_OLD_SPACE_MB` in the root
 `.env`.
 
 ---

@@ -169,7 +169,8 @@ class ContentMutationsSchemaExtension extends SdlSchemaExtensionPluginBase {
         ->map('title', $builder->fromArgument('title'))
         ->map('body', $builder->fromArgument('body'))
         ->map('story_number', $builder->fromArgument('storyNumber'))
-        ->map('session_date', $builder->fromArgument('sessionDate')),
+        ->map('session_date', $builder->fromArgument('sessionDate'))
+        ->map('hooks', $builder->fromArgument('hooks')),
     );
 
     $registry->addFieldResolver(

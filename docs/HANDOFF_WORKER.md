@@ -63,6 +63,12 @@ keeper or a gull on a roof is fine; a named quay is not. A lookup that reports
 no page means the wiki does not cover it: treat it the same way. Only the page
 title reaches the wiki, never campaign content.
 
+The prompt asks for a `PROPOSED HOOKS:` section after the story, listing the
+plot decisions you made that the beats did not. Include it in the result
+file as asked: the console splits it off and lets the user pick which hooks
+to keep. Anything you invented because a lookup came up empty belongs there
+too.
+
 `targetWords` is a guide to the story's scale, not a limit. Write the story at
 about that length in one pass, and do not count words, trim, or rewrite it
 afterwards to hit the number: a story somewhat over or under is fine, and the

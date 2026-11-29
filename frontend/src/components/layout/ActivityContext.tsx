@@ -101,6 +101,33 @@ const STORY_IMAGE_JOB_TYPES = new Set<string>([
 const STORY_IMAGE_TARGET: ActivityTarget = { sectionId: 'stories', itemId: 'read' };
 
 /**
+ * A generated story reviews on the story screen it was started from, which
+ * loads the job's text and saves it on accept. That is the way back to a
+ * story finished after the screen was left, the page reloaded or the dev
+ * server restarted - including every agent hand-off worked in another window.
+ */
+const STORY_REVIEW_TARGET: ActivityTarget = {
+  sectionId: 'stories', itemId: 'work-series', workSeriesAction: 's-add',
+};
+
+/** Result fields of a story generation job. */
+interface StoryJobResult {
+  text?: string;
+  review?: string;
+}
+
+/**
+ * True when a finished story job's text has not been saved or discarded yet.
+ * A result stored before the review marker existed counts as undecided too.
+ */
+export function storyAwaitsReview(job: AiJob): boolean {
+  if (job.type !== JOB_TYPES.story || job.state !== 'success') return false;
+  const result = jobResult<StoryJobResult>(job);
+  if (!result?.text?.trim()) return false;
+  return result.review !== 'accepted' && result.review !== 'discarded';
+}
+
+/**
  * Render one queued AI job as an activity-drawer row.
  *
  * A job waiting for the processor reads as `queued`, not `running`: it is in
@@ -138,13 +165,17 @@ function jobToActivityItem(
   const illustration = job.type === JOB_TYPES.illustration
     ? jobResult<StoryIllustrationJobResult>(job)
     : null;
-  const needsReview = portrait?.review === 'pending' || illustration?.review === 'pending';
+  const storyReview = storyAwaitsReview(job);
+  const needsReview = portrait?.review === 'pending' || illustration?.review === 'pending'
+    || storyReview;
   const subject = portrait?.characterId ?? job.subjectId;
   /* An arc job's output is reviewed on the arc screen, which is addressed by
      name rather than by roster index - there is no character to locate. Story
      scene jobs review on the story reader, keyed by storyId as subjectId. */
   const target = isPortrait && subject
     ? locate(subject)
+    : storyReview
+      ? STORY_REVIEW_TARGET
     : ARC_JOB_TYPES.has(job.type)
       ? ARC_TARGET
       : STORY_IMAGE_JOB_TYPES.has(job.type)
@@ -156,7 +187,9 @@ function jobToActivityItem(
     && (job.state === 'queued' || job.state === 'processing');
   const retryLocally = handedOff && job.state === 'failure';
 
-  const detail = needsReview
+  const detail = storyReview
+    ? 'Story ready - open it to review and save'
+    : needsReview
     ? 'Rendered - not attached until you accept it'
     : stalled && !handedOff
       ? 'Stalled - the host stopped responding; requeue to run it again'
@@ -247,6 +280,7 @@ export function ActivityProvider(
       item:    item.target.itemId,
     });
     if (item.jobId != null) query.set('job', item.jobId);
+    if (item.target.workSeriesAction != null) query.set('action', item.target.workSeriesAction);
     if (item.target.sectionId === 'stories' && item.target.itemId === 'read' && item.subjectId != null) {
       query.set('story', item.subjectId);
     } else if (item.subjectId != null) {

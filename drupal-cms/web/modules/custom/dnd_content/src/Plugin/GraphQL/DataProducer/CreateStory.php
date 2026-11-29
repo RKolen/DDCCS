@@ -23,7 +23,8 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  * The generated story text is stored in field_body (plain text format).
  * field_campaign is set to the loaded campaign term, field_story_number
  * to the provided integer, and field_session_date to the supplied date
- * string (or today if omitted).
+ * string (or today if omitted). Plot hooks the user kept in the console's
+ * review go into field_story_hooks, one plain-text value per hook.
  */
 #[DataProducer(
   id: "create_story",
@@ -53,6 +54,11 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
     "session_date" => new ContextDefinition(
       data_type: "string",
       label: new TranslatableMarkup("Session date (YYYY-MM-DD)"),
+      required: FALSE,
+    ),
+    "hooks" => new ContextDefinition(
+      data_type: "any",
+      label: new TranslatableMarkup("Plot hooks kept in review"),
       required: FALSE,
     ),
   ],
@@ -110,6 +116,8 @@ final class CreateStory extends DataProducerPluginBase implements ContainerFacto
    *   Story number within the campaign series.
    * @param string|null $session_date
    *   Session date string in YYYY-MM-DD format, or NULL to use today.
+   * @param array<int, string>|null $hooks
+   *   Plot hooks kept in review, or NULL for none.
    * @param \Drupal\graphql\GraphQL\Execution\FieldContext $context
    *   GraphQL field execution context.
    *
@@ -125,6 +133,7 @@ final class CreateStory extends DataProducerPluginBase implements ContainerFacto
     string $body,
     int $story_number,
     ?string $session_date,
+    ?array $hooks,
     FieldContext $context,
   ): NodeInterface {
     $terms = $this->entityTypeManager
@@ -147,12 +156,32 @@ final class CreateStory extends DataProducerPluginBase implements ContainerFacto
       'field_story_number' => $story_number,
       'field_campaign'     => $term->id(),
       'field_session_date' => $session_date ?? date('Y-m-d'),
+      'field_story_hooks'  => $this->hookValues($hooks ?? []),
       'status'             => 1,
     ]);
 
     $node->save();
 
     return $node;
+  }
+
+  /**
+   * Builds the field_story_hooks values from the kept hooks.
+   *
+   * @param array<int, mixed> $hooks
+   *   The hooks as sent; blanks and non-strings are dropped.
+   *
+   * @return array<int, array{value: string, format: string}>
+   *   One plain-text value per hook.
+   */
+  private function hookValues(array $hooks): array {
+    $values = [];
+    foreach ($hooks as $hook) {
+      if (is_string($hook) && trim($hook) !== '') {
+        $values[] = ['value' => trim($hook), 'format' => 'plain_text'];
+      }
+    }
+    return $values;
   }
 
 }

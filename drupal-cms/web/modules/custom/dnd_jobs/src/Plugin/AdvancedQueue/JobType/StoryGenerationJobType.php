@@ -8,6 +8,7 @@ use Drupal\advancedqueue\Attribute\AdvancedQueueJobType;
 use Drupal\advancedqueue\Job;
 use Drupal\advancedqueue\JobResult;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\dnd_jobs\Service\JobReview;
 
 /**
  * Generates a session story in the background.
@@ -46,6 +47,9 @@ final class StoryGenerationJobType extends AiJobTypeBase {
         'campaignId' => $this->optionalString($payload, 'campaignId'),
         'storyNumber' => $this->optionalInt($payload, 'storyNumber'),
         'text' => $text,
+        // Saved by the console on accept; until then the activity bar offers
+        // the review and clearing finished jobs keeps it.
+        'review' => JobReview::PENDING,
       ]);
 
       return JobResult::success(sprintf('Story generated (%d characters).', mb_strlen($text)));
