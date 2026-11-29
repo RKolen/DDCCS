@@ -259,6 +259,24 @@
 .toggle-row > small { flex-basis: 100%; }
 .toggle-row .toggle { flex-shrink: 0; }
 
+/* "Import from FGU" under a story action's beats box. */
+.fgu-import-btn { margin-top: 6px; align-self: flex-start; }
+.fgu-import {
+  margin-top: 6px;
+  padding: 10px 12px;
+  background: var(--canvas-soft);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fgu-import-title { font-size: 11px; color: var(--ink-faint); }
+.fgu-import-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.fgu-import-row select { flex: 1 1 140px; min-width: 0; }
+.fgu-import-error { margin: 0; color: var(--color-danger-text); font-size: 12px; }
+.fgu-import .ai-form-tip { margin: 0; }
+
 /* Proposed plot hooks under a generated story: one checkbox per hook. */
 .hook-review {
   margin-top: 18px;
