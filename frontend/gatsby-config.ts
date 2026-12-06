@@ -14,6 +14,10 @@ dotenv.config({ path: '.env.development' });
 process.env.GATSBY_AI_MODEL = process.env.GATSBY_AI_MODEL ?? process.env.AI_CREATIVE_MODEL;
 process.env.GATSBY_AI_BASE_URL = process.env.GATSBY_AI_BASE_URL ?? process.env.AI_CREATIVE_BASE_URL;
 
+// Hidden agent sessions: the browser only learns whether they are set up
+// (AGENT_CLI in the root .env); what runs stays server-side.
+process.env.GATSBY_AGENT_RUN = process.env.AGENT_CLI?.trim() ? 'true' : '';
+
 // Bridge RAG vars from the root .env (RAG_WIKI_BASE_URL / RAG_RULES_BASE_URL)
 // to the GATSBY_ prefix so they are available in the browser bundle.
 process.env.GATSBY_RAG_WIKI_URL = process.env.GATSBY_RAG_WIKI_URL ?? process.env.RAG_WIKI_BASE_URL;

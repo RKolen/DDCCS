@@ -77,7 +77,13 @@ user decides in the console whether it works.
 The campaign content in the prompt belongs to the user's real game. Never
 write it, or the story, into any file inside the repository. Put the story in
 a temporary file outside the project (the system temp directory), UTF-8
-encoded.
+encoded. When the instruction that started you names a folder for the result
+file - the console does this for the sessions it starts - write it there:
+such a session may write nowhere else.
+
+A session the console started runs headless: nobody reads its chat. Do not
+ask questions or wait for an answer; finish the job, or fail it with a
+reason.
 
 ## 4. Send it back
 
@@ -90,7 +96,8 @@ PY -m src.handoff complete <id> --text-file <temp file> --message "<one line sum
 ```
 
 Then delete the temporary file and say the story is waiting for review in the
-console.
+console. In a session the console started, leave the file: the console
+removes it when the session ends.
 
 If the work cannot be done - the prompt is unusable, or the user asks to give
 up - run `PY -m src.handoff fail <id> --reason "<why>"` instead. The console

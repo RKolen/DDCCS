@@ -289,6 +289,7 @@ Drupal credentials.
 | `list-character-voices.ts` | GET | Drupal (`nodeCharacters`) | Page through every character's voice id / pitch / speed (cursor loop past the graphql_compose 100-cap); used when the story Narrate button starts |
 | `update-voice.ts` | POST | Drupal (`updateCharacter`) | Save a character's voice id / pitch / speed (consultation voice mini-wizard) |
 | `spotlight.ts` | POST | Sidecar (`localhost:$SIDECAR_PORT`) | Spotlight scores for a party |
+| `handoff-run.ts` | POST / GET | Local agent CLI (`utils/agentRun.ts`) | POST `{ jobId }` starts one hidden agent session on a queued hand-off job (only after the operator agreed in the console's popup); GET `?id=` returns its progress `{ started, running, exitCode, events }`; GET with no id returns `{ available }`. Only a job id crosses the route, never a prompt or command |
 | `fgu-import.ts` | POST | Sidecar (`/fgu/sessions`, `/fgu/beat-sheet`) | "Import from FGU": `{ action: 'sessions', campaign }` lists the campaign's FGU sessions; `{ action: 'beat-sheet', campaign, date, fight?, party? }` returns one session's or fight's beat sheet (never whispers) |
 | `generate-portrait.ts` | POST | Sidecar (`/character/portrait`) + Drupal (`setCharacterPortrait`) | Generate a character portrait with local ComfyUI (long, timeout-free call), then persist it onto the character's `field_image`; returns the new `imageUrl`. Accepts an explicit `positive` / `negative` prompt (blank falls back to the profile-built prompt and the standard negative), and an optional `referenceImageUrl` / `identityWeight` that keeps the character's likeness across a regeneration (IPAdapter); the response's `usedReference` says whether that was actually applied. Requires `COMFYUI_ENABLED=true` on the sidecar (503 otherwise) |
 | `list-portrait-media.ts` | GET | Drupal (`mediaImages`) | List image media from the library (`{ media: [{ id, name, url, alt }] }`) for the portrait picker; `?type=character_portrait` filters by `mediaType` so the browser only receives the relevant subset (pages through the 100-cap connection) |
@@ -528,19 +529,38 @@ shows the story without it and each hook with a checkbox, unticked by default.
 Accept & save sends the story and the ticked hooks to `api/create-story`,
 which stores them in the story's `field_story_hooks`, one value per hook.
 
-1. The story request - built by `buildStoryRequest()`, the same body the
-   local stream sends - is queued as a `dnd_story_generation` job with
-   `runner: "agent"`.
-2. The console opens the agent's link when one is set (for Claude Code: VS
-   Code, with the command typed in, nothing running until you press Enter) and
-   always shows the command to copy - the VS Code link is not part of the
-   extension's documentation.
-3. The agent works the job following `docs/HANDOFF_WORKER.md` (`src/handoff/`)
-   from the prompt `api/handoff-prompt.ts` builds, and completes the job.
-4. The screen's poll picks the text up and drops it into the same result view
-   a local stream fills, so **Accept & save** works exactly as before.
+1. With `AGENT_CLI` set in the root `.env` (bridged as `GATSBY_AGENT_RUN`),
+   **Hand off** first opens a popup saying what is about to start: one
+   background session, the action, campaign and story number, length and
+   characters, on the operator's own plan. **Decline** queues nothing.
+2. On **Agree** the story request - built by `buildStoryRequest()`, the same
+   body the local stream sends - is queued as a `dnd_story_generation` job
+   with `runner: "agent"`, and `api/handoff-run.ts` starts one hidden session
+   on it (`utils/agentRun.ts`): the CLI runs in the project root with no
+   window, told to follow `docs/HANDOFF_WORKER.md`. Its permissions are
+   passed on the command line, not read from anyone's settings: the hand-off
+   CLI through Bash, and writing the result file in the run folder under the
+   OS temp directory - nothing else, so it cannot edit the repository. The
+   console removes the result file when the session ends.
+3. The waiting view polls `GET /api/handoff-run?id=` and shows the session's
+   progress (claimed the job, looked up lore, wrote the result, sent it
+   back), rebuilt from its streamed output, so it survives a reload. If the
+   session ends without finishing, the view says so and offers the command.
+4. The agent completes the job; the screen's poll drops the text into the
+   same result view a local stream fills, so review and **Accept & save** work
+   exactly as before.
 
-Nothing works the job until you start the agent. Cancelling only stops the
+Without `AGENT_CLI`, the console falls back to opening the agent's link when
+one is set (for Claude Code: VS Code, with the command typed in, nothing
+running until you press Enter) and always shows the command to copy.
+
+| Variable (root `.env`) | Meaning |
+| ---------------------- | ------- |
+| `AGENT_CLI` | Adapter for the CLI the console starts; only `claude` exists (tested). Empty: no hidden sessions |
+| `AGENT_CLI_PATH` | Full path to the CLI when it is not on PATH |
+| `AGENT_MODEL` | Model for those sessions; empty uses the CLI's default |
+
+In the fallback mode nothing works the job until you start the agent. Cancelling only stops the
 screen waiting; the job stays in the activity drawer, which offers **Open
 `<agent>`** while a hand-off is open (when the agent has a link) and **Retry
 locally** when one failed. A story job finished while the screen was closed

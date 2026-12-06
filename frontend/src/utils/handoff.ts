@@ -47,6 +47,83 @@ const OPEN_URL_TEMPLATE = process.env.GATSBY_AGENT_OPEN_URL?.trim() ?? '';
 /** Whether the console can open the agent on a job, or only show the command. */
 export const HANDOFF_CAN_OPEN = OPEN_URL_TEMPLATE.includes('{prompt}');
 
+/**
+ * Whether the console starts hidden agent sessions itself (`AGENT_CLI` in the
+ * root `.env`, bridged as `GATSBY_AGENT_RUN`). Then a hand-off asks for
+ * confirmation and runs without any window; otherwise the console falls back
+ * to opening the agent or showing the command.
+ */
+export const HANDOFF_CAN_RUN = HANDOFF_AVAILABLE && process.env.GATSBY_AGENT_RUN === 'true';
+
+/** One line of a hidden session's progress. */
+export interface HandoffRunEvent {
+  text: string;
+  problem?: boolean;
+}
+
+/** How a hidden session is getting on. */
+export interface HandoffRunProgress {
+  started: boolean;
+  running: boolean;
+  exitCode: number | null;
+  events: HandoffRunEvent[];
+}
+
+/**
+ * Start a hidden session on a queued hand-off job.
+ *
+ * @param jobId The hand-off job id.
+ * @throws When the server refuses (no agent configured, one already going).
+ */
+export async function startHandoffRun(jobId: string): Promise<void> {
+  const res = await fetch('/api/handoff-run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jobId }),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error ?? `Could not start the session (${res.status})`);
+  }
+}
+
+/** How often a hidden session's progress is re-read. */
+const RUN_POLL_MS = 3000;
+
+/**
+ * Follow a hidden session's progress while it runs.
+ *
+ * @param jobId The job to follow, or null for none.
+ * @returns The latest progress, or null before the first read.
+ */
+export function useHandoffRunProgress(jobId: string | null): HandoffRunProgress | null {
+  const [progress, setProgress] = React.useState<HandoffRunProgress | null>(null);
+  React.useEffect(() => {
+    if (!jobId || !HANDOFF_CAN_RUN) return undefined;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = async (): Promise<void> => {
+      try {
+        const res = await fetch(`/api/handoff-run?id=${encodeURIComponent(jobId)}`);
+        if (res.ok && !cancelled) {
+          const next = (await res.json()) as HandoffRunProgress;
+          setProgress(next);
+          if (next.started && !next.running) return;
+        }
+      } catch {
+        /* A missed read is retried on the next tick. */
+      }
+      if (!cancelled) timer = setTimeout(() => void poll(), RUN_POLL_MS);
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [jobId]);
+  return progress;
+}
+
 /** Where the switch is remembered, per browser. */
 const RUNNER_KEY = 'ddccs.runner';
 

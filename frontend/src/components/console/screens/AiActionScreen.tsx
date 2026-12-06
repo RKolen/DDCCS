@@ -23,7 +23,8 @@ import {
 import { storyAwaitsReview } from '../../layout/ActivityContext';
 import type { AiJob, JobState } from '../../../utils/aiJobs';
 import {
-  AGENT_NAME, HANDOFF_CAN_OPEN, handoffCommand, openHandoff, readRunner, useRunner,
+  AGENT_NAME, HANDOFF_CAN_OPEN, HANDOFF_CAN_RUN, handoffCommand, openHandoff, readRunner,
+  startHandoffRun, useHandoffRunProgress, useRunner,
 } from '../../../utils/handoff';
 import { npcsNamedIn } from '../../../utils/npcMentions';
 import { splitStoryHooks } from '../../../utils/storyHooks';
@@ -486,6 +487,8 @@ interface HandoffRun {
   jobId: string;
   /** The job's state as last polled: queued until the agent claims it. */
   state: JobState;
+  /** Why the console could not start its hidden session, if it tried. */
+  runError: string | null;
 }
 
 interface AiRunState {
@@ -507,11 +510,31 @@ interface AiRunState {
    * written for. Null for a story streamed on this screen.
    */
   resultJob: ResultJob | null;
+  /** What a hidden agent session is about to do, while the popup asks. */
+  confirm: HandoffConfirmation | null;
   start: () => void;
+  /**
+   * What the Run buttons call: asks for confirmation first when the console
+   * will start a hidden agent session, otherwise starts at once.
+   */
+  requestStart: () => void;
+  /** The popup's Agree: start the run it described. */
+  confirmStart: () => void;
+  /** The popup's Decline: nothing is queued or started. */
+  cancelConfirm: () => void;
   cancel: () => void;
   reset: () => void;
   /** Throw the result away; a queued result is marked discarded. */
   discard: () => void;
+}
+
+/** One hidden session the console is about to start, for the popup. */
+interface HandoffConfirmation {
+  action: string;
+  campaign: string;
+  storyNumber: number;
+  length: string;
+  characters: string[];
 }
 
 /** A finished story job whose text is in review. */
@@ -633,6 +656,8 @@ function useAiRun(
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [handoffId, setHandoffId] = React.useState<string | null>(null);
   const [resultJob, setResultJob] = React.useState<ResultJob | null>(null);
+  const [confirm, setConfirm] = React.useState<HandoffConfirmation | null>(null);
+  const [runError, setRunError] = React.useState<string | null>(null);
   const timerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
   const [runner] = useRunner();
@@ -695,7 +720,7 @@ function useAiRun(
   }, [isReal, reviewJobId, onHandoffFinish]);
   const handoff: HandoffRun | null = handoffId === null
     ? null
-    : { jobId: handoffId, state: handoffJob?.state ?? 'queued' };
+    : { jobId: handoffId, state: handoffJob?.state ?? 'queued', runError };
 
   const start = React.useCallback((): void => {
     stopTimer();
@@ -735,7 +760,18 @@ function useAiRun(
         'agent',
       ).then((job) => {
         setHandoffId(job.id);
-        openHandoff(job.id);
+        setRunError(null);
+        if (!HANDOFF_CAN_RUN) {
+          openHandoff(job.id);
+          return;
+        }
+        // The operator agreed in the popup: start the hidden session. If it
+        // cannot start, the job stays queued and the waiting view offers the
+        // command to run it by hand.
+        startHandoffRun(job.id).catch((runErr: unknown) => {
+          setRunError(runErr instanceof Error ? runErr.message : String(runErr));
+          openHandoff(job.id);
+        });
       }).catch((err: unknown) => {
         stopTimer();
         setErrorMsg(`Could not hand the story off: ${err instanceof Error ? err.message : String(err)}`);
@@ -894,9 +930,40 @@ function useAiRun(
     reset();
   }, [resultJob, reset]);
 
+  // A hidden agent session runs on the operator's plan and counts against its
+  // usage, so the console says what it is about to start and waits for an
+  // Agree. Declining queues nothing.
+  const requestStart = React.useCallback((): void => {
+    if (!(isReal && runner === 'agent' && HANDOFF_CAN_RUN)) {
+      start();
+      return;
+    }
+    const fv = withDefaults(formValuesRef.current, preset);
+    if (!storyBeats(fv).trim()) {
+      start(); // refuses with the "add beats" message
+      return;
+    }
+    const { body } = buildStoryRequest(fv, consoleDataRef.current, true);
+    setConfirm({
+      action: preset?.label ?? 'Story',
+      campaign: body.campaignName,
+      storyNumber: body.storyNumber,
+      length: body.length,
+      characters: body.partyNames,
+    });
+  }, [isReal, runner, formValuesRef, consoleDataRef, preset, start]);
+
+  const confirmStart = React.useCallback((): void => {
+    setConfirm(null);
+    start();
+  }, [start]);
+
+  const cancelConfirm = React.useCallback((): void => { setConfirm(null); }, []);
+
   return {
     phase, streamed, progress, elapsed, tokens, tokensPerSec, events, errorMsg,
-    handoff, handsOff, resultJob, start, cancel, reset, discard,
+    handoff, handsOff, resultJob, confirm, start, requestStart, confirmStart, cancelConfirm,
+    cancel, reset, discard,
   };
 }
 
@@ -937,11 +1004,58 @@ function HandoffWaiting({ handoff }: HandoffWaitingProps): React.ReactElement {
     void navigator.clipboard.writeText(command).then(() => { setCopied(true); });
   };
   const working = handoff.state === 'processing';
+  const hidden = HANDOFF_CAN_RUN && handoff.runError === null;
+  const progress = useHandoffRunProgress(hidden ? handoff.jobId : null);
+
+  if (hidden) {
+    // The console started a hidden session: show what it is doing. If it
+    // ended while the job is still open, it did not finish - offer the
+    // command so the job can still be worked by hand.
+    const ended = progress !== null && progress.started && !progress.running;
+    const recent = (progress?.events ?? []).slice(-8);
+    return (
+      <div className="ai-result-empty">
+        <span className="glyph">{ended ? <Icon name="close" size={22} /> : <Spinner />}</span>
+        <h4>
+          {ended
+            ? `${AGENT_NAME}'s session ended without finishing`
+            : working ? `${AGENT_NAME} is writing the story` : `Starting ${AGENT_NAME}`}
+        </h4>
+        <p>
+          {ended
+            ? 'The job is still open. Run the command below in an agent session to finish it, or cancel.'
+            : `Running in the background, on your ${AGENT_NAME} plan. The story appears here when it is done; nothing is saved until you accept it.`}
+        </p>
+        {recent.length > 0 && (
+          <ul className="handoff-progress">
+            {recent.map((event, i) => (
+              <li key={`${String(i)}-${event.text}`} className={event.problem ? 'is-problem' : undefined}>
+                {event.text}
+              </li>
+            ))}
+          </ul>
+        )}
+        {ended && (
+          <>
+            <p className="mono">{command}</p>
+            <p>
+              <button type="button" className="ghost-btn" onClick={copy}>
+                {copied ? 'Copied' : 'Copy command'}
+              </button>
+            </p>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="ai-result-empty">
       <span className="glyph">{working ? <Spinner /> : <Icon name="sparkle" size={22} />}</span>
       <h4>{working ? `${AGENT_NAME} is writing the story` : `Waiting for ${AGENT_NAME}`}</h4>
+      {handoff.runError !== null && (
+        <p className="fgu-import-error">Could not start {AGENT_NAME} in the background: {handoff.runError}</p>
+      )}
       <p>
         {working
           ? `The story appears here as soon as ${AGENT_NAME} finishes. Nothing is saved until you accept it.`
@@ -963,6 +1077,53 @@ function HandoffWaiting({ handoff }: HandoffWaitingProps): React.ReactElement {
           </>
         )}
       </p>
+    </div>
+  );
+}
+
+interface HandoffConfirmProps {
+  run: AiRunState;
+}
+
+/**
+ * The popup before a hidden agent session starts: what it will do, for
+ * which campaign and characters, and that it runs on the operator's plan.
+ * Agree starts it; Decline (or a click outside) queues nothing.
+ */
+function HandoffConfirm({ run }: HandoffConfirmProps): React.ReactElement | null {
+  const c = run.confirm;
+  if (c === null) return null;
+  return (
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onClick={(e) => { if (e.target === e.currentTarget) run.cancelConfirm(); }}
+    >
+      <div
+        className="modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="handoff-confirm-title"
+        style={{ width: 480 }}
+      >
+        <h2 className="modal-title" id="handoff-confirm-title">
+          Start 1 {AGENT_NAME} session?
+        </h2>
+        <p className="ai-form-tip">
+          The console is about to start a {AGENT_NAME} session in the background, with no
+          window. It runs on your own {AGENT_NAME} plan and counts against its usage limits.
+        </p>
+        <dl className="ai-model-readout">
+          <dt>Action</dt><dd>{c.action}</dd>
+          <dt>Campaign</dt><dd>{c.campaign} &middot; story {c.storyNumber}</dd>
+          <dt>Length</dt><dd>{c.length}</dd>
+          <dt>Characters</dt><dd>{c.characters.join(', ') || 'none'}</dd>
+        </dl>
+        <div className="modal-actions">
+          <button type="button" className="ghost-btn" onClick={run.cancelConfirm}>Decline</button>
+          <button type="button" className="primary-btn" onClick={run.confirmStart}>Agree</button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -1743,7 +1904,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
 
           <div className="ai-form-foot">
             {run.phase === 'setup' && (
-              <button type="button" className="ai-run-btn" onClick={run.start}>
+              <button type="button" className="ai-run-btn" onClick={run.requestStart}>
                 <Icon name="sparkle" size={11} /> {run.handsOff ? `Hand off to ${AGENT_NAME}` : 'Run'}
               </button>
             )}
@@ -1758,7 +1919,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
               </button>
             )}
             {run.phase === 'done' && (
-              <button type="button" className="ai-run-btn" onClick={run.start}>
+              <button type="button" className="ai-run-btn" onClick={run.requestStart}>
                 <Icon name="sparkle" size={11} /> Re-run with same inputs
               </button>
             )}
@@ -1828,7 +1989,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
               </div>
               <div className="ai-result-foot-right">
                 <button type="button" className="ghost-btn" onClick={run.discard}>Discard</button>
-                <button type="button" className="ghost-btn" onClick={run.start}>
+                <button type="button" className="ghost-btn" onClick={run.requestStart}>
                   <Icon name="sparkle" size={11} /> Regenerate
                 </button>
                 {preset.target !== null && (
@@ -1847,6 +2008,8 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
           )}
         </section>
       </div>
+
+      <HandoffConfirm run={run} />
 
       {toast !== null && (
         <div className="ai-toast">
@@ -2113,7 +2276,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
                 <p className="ai-form-tip" style={{ margin: 0 }}>
                   The model is chosen automatically by task. Result is not saved until you accept it.
                 </p>
-                <button type="button" className="ai-run-btn" onClick={run.start}>
+                <button type="button" className="ai-run-btn" onClick={run.requestStart}>
                   <Icon name="sparkle" size={12} /> {run.handsOff ? `Hand off to ${AGENT_NAME}` : 'Forge'}
                 </button>
               </div>
@@ -2197,7 +2360,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
                 </div>
                 <div className="ai-result-foot-right">
                   <button type="button" className="ghost-btn" onClick={run.discard}>Discard</button>
-                  <button type="button" className="ghost-btn" onClick={run.start}>
+                  <button type="button" className="ghost-btn" onClick={run.requestStart}>
                     <Icon name="sparkle" size={11} /> Regenerate
                   </button>
                   {preset.target !== null && (
@@ -2217,6 +2380,8 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
           )}
         </div>
       </div>
+
+      <HandoffConfirm run={run} />
 
       {toast !== null && (
         <div className="ai-toast">

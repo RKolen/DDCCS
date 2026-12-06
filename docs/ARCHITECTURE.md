@@ -311,28 +311,35 @@ agent CLI that can run shell commands should work with small changes.
 
 ```text
 console (Write with <agent> on)
+   |  popup: "start 1 <agent> session: action, campaign, characters"
+   |  Agree ->
    |  enqueueAiJob(runner: agent)           payload identical to a local job
    v
-Drupal dnd_handoff queue  <-- nothing processes it
+Drupal dnd_handoff queue  <-- nothing in Drupal processes it
    |
-   |  console shows GATSBY_AGENT_COMMAND for the job, and opens
-   |  GATSBY_AGENT_OPEN_URL when one is set (Claude Code in VS Code:
-   |  vscode://anthropic.claude-code/open?prompt=/ddccs-inbox <id>)
+   |  AGENT_CLI set: console api/handoff-run starts one hidden CLI session
+   |    per job (no window; permissions: hand-off CLI + its temp folder)
+   |  otherwise: console shows GATSBY_AGENT_COMMAND and opens
+   |    GATSBY_AGENT_OPEN_URL (Claude Code in VS Code), operator presses Enter
    v
-agent (operator starts it)        follows docs/HANDOFF_WORKER.md
+agent session                      follows docs/HANDOFF_WORKER.md
    |  python -m src.handoff claim <id>
    |     -> console api/handoff-prompt      same prompt builder as the local runner
-   |  writes the result
+   |  python -m src.handoff lore <place>    setting wiki, before describing places
+   |  writes the result (temp folder, never the repository)
    |  python -m src.handoff complete <id>   result stored in the job type's own shape
    v
-console poll -> same review screen -> accept -> existing Drupal mutation
+console poll (+ session progress) -> same review screen -> accept -> Drupal mutation
 ```
 
 Four properties make this safe to have in the codebase:
 
-- **The operator starts every run.** Nothing works a hand-off job until the
-  operator starts the agent on it; there is no API key and no background
-  polling.
+- **The operator agrees to every run.** A hidden session starts only after the
+  operator's Agree in the console's popup (or, without `AGENT_CLI`, only when
+  the operator starts the agent by hand); there is no API key and nothing
+  polls for work in the background. Only a job id crosses `api/handoff-run`,
+  never a prompt or a command, and the session's permissions are fixed by
+  the adapter, so it cannot edit the repository.
 - **Off unless switched on.** The switch only exists where
   `GATSBY_AGENT_HANDOFF=true` is set; everywhere else every job is local and
   nothing leaves the machine.
@@ -345,11 +352,13 @@ Four properties make this safe to have in the codebase:
   clearing, and `requeueAiJob(runner: local)` - "retry locally" - all work
   unchanged.
 
-Story generation is the first job type wired through it. The rest of the
-design (other job types, parallel sessions started from the console, one
-session per character, and per-character knowledge) is planned. Pieces:
-`src/handoff/`, `frontend/src/api/handoff-prompt.ts`,
-`frontend/src/utils/handoff.ts`, `docs/HANDOFF_WORKER.md`,
+Story generation (Add new story, Combat to narrative) is wired through it,
+one session per job, several in parallel when several are handed off. The
+rest of the design (other job types, one session per character, and
+per-character knowledge) is planned. Pieces: `src/handoff/`,
+`frontend/src/api/handoff-prompt.ts`, `frontend/src/api/handoff-run.ts`,
+`frontend/src/utils/agentRun.ts`, `frontend/src/utils/handoff.ts`,
+`docs/HANDOFF_WORKER.md`,
 `.claude/skills/ddccs-inbox/`, and the `dnd_handoff` queue in `dnd_jobs` (see
 `docs/DRUPAL.md`).
 

@@ -135,9 +135,14 @@ machine and nothing leaves it. On a machine where you opt in
 (`GATSBY_AGENT_HANDOFF=true`), a **Write with ...** switch lets a job be
 **handed off to an agent CLI** running on your own plan instead.
 
-This is a workflow you drive, not a cloud backend. The console queues the job
-and gives you the command that works it (and, if the agent has one, opens it
-with the command typed in); nothing happens until you start it. The agent works
+This is a workflow you drive, not a cloud backend. With `AGENT_CLI` set, the
+console asks first - a popup naming the session it is about to start, the
+action, campaign and characters - and on **Agree** starts the agent CLI
+itself, in the background with no window, allowed only to run the hand-off
+commands and write its result to a temp folder; its progress shows in the
+console. Without it, the console queues the job and gives you the command
+(and, if the agent has one, opens it with the command typed in); nothing
+happens until you start it. Either way the agent works
 the job from the same prompt the local model would get and hands the result
 back to the console's usual review screen. The app holds no API key and does
 not turn a subscription into API access.
@@ -202,10 +207,12 @@ Optional, per feature:
   console shows the reason rather than breaking when it is missing.
 - **An agent CLI on a plan that includes it** — only for handing jobs off to
   an agent ([Local or an agent](#local-or-an-agent)). Tested with **Claude
-  Code** (with a Claude plan that includes it; the VS Code extension adds a
-  one-click open link); other agent CLIs should work with small changes. Off
-  unless `GATSBY_AGENT_HANDOFF=true` is set in `frontend/.env.development`;
-  without it every job runs on the local models and no agent is needed.
+  Code** (with a Claude plan that includes it; `AGENT_CLI=claude` in `.env`
+  lets the console start its sessions in the background, and the VS Code
+  extension is only needed for the one-click open fallback); other agent CLIs
+  should work with small changes. Off unless `GATSBY_AGENT_HANDOFF=true` is
+  set in `frontend/.env.development`; without it every job runs on the local
+  models and no agent is needed.
 
 Two features do assume **Ollama's native API** rather than the OpenAI-compatible
 one: image-to-prompt vision (`/api/generate` with a `num_ctx` cap) and unloading

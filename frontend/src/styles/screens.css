@@ -277,6 +277,20 @@
 .fgu-import-error { margin: 0; color: var(--color-danger-text); font-size: 12px; }
 .fgu-import .ai-form-tip { margin: 0; }
 
+/* A hidden agent session's progress, in the hand-off waiting view. */
+.handoff-progress {
+  list-style: none;
+  margin: 4px auto 12px;
+  padding: 0;
+  max-width: 460px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--ink-dim);
+}
+.handoff-progress li { padding: 2px 0 2px 14px; position: relative; }
+.handoff-progress li::before { content: "-"; position: absolute; left: 2px; }
+.handoff-progress li.is-problem { color: var(--color-danger-text); }
+
 /* Proposed plot hooks under a generated story: one checkbox per hook. */
 .hook-review {
   margin-top: 18px;
