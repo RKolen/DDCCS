@@ -1,0 +1,19 @@
+uuid: 72ce39aa-5c42-402e-af16-87c28bf4fccf
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.taxonomy_term.field_rules_wiki_url
+    - taxonomy.vocabulary.campaign
+id: taxonomy_term.campaign.field_rules_wiki_url
+field_name: field_rules_wiki_url
+entity_type: taxonomy_term
+bundle: campaign
+label: 'Rules wiki URL'
+description: 'A rules wiki for this campaign only. Empty uses RAG_RULES_BASE_URL from .env.'
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string

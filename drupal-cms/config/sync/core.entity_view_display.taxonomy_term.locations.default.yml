@@ -4,6 +4,9 @@ status: true
 dependencies:
   config:
     - field.field.taxonomy_term.locations.field_location_type
+    - field.field.taxonomy_term.locations.field_lore_context
+    - field.field.taxonomy_term.locations.field_source_url
+    - field.field.taxonomy_term.locations.field_world_campaigns
     - taxonomy.vocabulary.locations
   module:
     - text
@@ -28,5 +31,8 @@ content:
     weight: 0
     region: content
 hidden:
+  field_lore_context: true
+  field_source_url: true
+  field_world_campaigns: true
   langcode: true
   search_api_excerpt: true

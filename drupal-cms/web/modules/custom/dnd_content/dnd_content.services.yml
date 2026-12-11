@@ -11,6 +11,10 @@ services:
       - '@entity_type.manager'
       - '@file.repository'
       - '@file_system'
+  dnd_content.campaign_world:
+    class: Drupal\dnd_content\Service\CampaignWorld
+    arguments:
+      - '@entity_type.manager'
   dnd_content.story_arc_writer:
     class: Drupal\dnd_content\Service\StoryArcWriter
     arguments:

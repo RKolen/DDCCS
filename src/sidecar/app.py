@@ -13,6 +13,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from src.ai.abilities_rag import Ability, get_abilities, get_background
+from src.ai.campaign_world import rag_for_campaign
 from src.ai.spells_rag import lookup_spell
 from src.ai.ai_client import AIClient
 from src.ai.comfyui_client import ComfyUIClient
@@ -85,6 +86,7 @@ from src.sidecar.query_parser import parse_query
 from src.sidecar.ai_profiles import build_profile_client
 from src.sidecar.arc_draft_routes import router as arc_draft_router
 from src.sidecar.fgu_routes import router as fgu_router
+from src.sidecar.lore_routes import router as lore_router
 from src.sidecar.relation_routes import router as relations_router
 from src.sidecar.story_image_routes import router as story_image_router
 from src.sidecar.tts_routes import router as tts_router
@@ -348,7 +350,7 @@ def resolve_background_endpoint(req: ResolveBackgroundRequest) -> ResolveBackgro
         ResolveBackgroundResponse with the structured data, or null background
         when it cannot be resolved.
     """
-    data = get_background(req.name)
+    data = get_background(req.name, rag=rag_for_campaign(req.campaign))
     return ResolveBackgroundResponse(background=dict(data) if data is not None else None)
 
 
@@ -366,7 +368,7 @@ def lookup_spell_endpoint(req: SpellLookupRequest) -> SpellLookupResponse:
         SpellLookupResponse with the structured data, or null spell when it
         cannot be resolved.
     """
-    data = lookup_spell(req.name)
+    data = lookup_spell(req.name, rag=rag_for_campaign(req.campaign))
     return SpellLookupResponse(spell=dict(data) if data is not None else None)
 
 
@@ -386,10 +388,11 @@ def skill_plan_endpoint(req: SkillPlanRequest) -> SkillPlanResponse:
         SkillPlanResponse with granted skills/tools, choice groups, the class
         equipment choices, and the subclass choice.
     """
-    class_plan = get_class_plan(req.class_name, req.level)
-    abilities = list(get_abilities("species", req.race, req.level))
+    rag = rag_for_campaign(req.campaign)
+    class_plan = get_class_plan(req.class_name, req.level, rag=rag)
+    abilities = list(get_abilities("species", req.race, req.level, rag=rag))
     if req.subspecies:
-        abilities.extend(get_abilities("subspecies", req.subspecies, req.level))
+        abilities.extend(get_abilities("subspecies", req.subspecies, req.level, rag=rag))
     traits = derive_trait_skills([dict(ability) for ability in abilities])
     language_choice = {
         "id": "languages", "label": "Languages", "count": _LANGUAGE_CHOICE_COUNT,
@@ -421,7 +424,7 @@ def equipment_describe_endpoint(req: EquipmentDescribeRequest) -> EquipmentDescr
     Returns:
         EquipmentDescribeResponse mapping each matched name to its info.
     """
-    resolved = get_equipment_descriptions(req.names)
+    resolved = get_equipment_descriptions(req.names, rag=rag_for_campaign(req.campaign))
     items = {
         name: EquipmentItemInfo(description=info["description"], item_type=info["item_type"])
         for name, info in resolved.items()
@@ -607,11 +610,12 @@ def _resolve_abilities(req: BuildCharacterRequest) -> list[Ability]:
         De-duplicated abilities up to the requested level. Empty when RAG is
         unavailable (the character is still created without ability terms).
     """
+    rag = rag_for_campaign(req.campaign)
     resolved: list[Ability] = []
-    resolved.extend(get_abilities("class", req.class_name, req.level))
-    resolved.extend(get_abilities("species", req.race, req.level))
+    resolved.extend(get_abilities("class", req.class_name, req.level, rag=rag))
+    resolved.extend(get_abilities("species", req.race, req.level, rag=rag))
     if req.subspecies:
-        resolved.extend(get_abilities("subspecies", req.subspecies, req.level))
+        resolved.extend(get_abilities("subspecies", req.subspecies, req.level, rag=rag))
 
     seen: set[str] = set()
     unique: list[Ability] = []
@@ -907,3 +911,4 @@ app.include_router(arc_draft_router)
 app.include_router(story_image_router)
 app.include_router(tts_router)
 app.include_router(fgu_router)
+app.include_router(lore_router)

@@ -89,6 +89,7 @@ import { AiActionScreen }               from './screens/AiActionScreen';
 import { StoryDetailsScreen }           from './screens/StoryDetailsScreen';
 import { SessionNotesScreen }           from './screens/SessionNotesScreen';
 import { TimelineScreen }               from './screens/TimelineScreen';
+import { CampaignWorldScreen }          from './screens/CampaignWorldScreen';
 import { SpellRegistryScreen }          from './screens/SpellRegistryScreen';
 import { SpellReadScreen }              from './screens/SpellReadScreen';
 import { SpellSearchScreen }            from './screens/SpellSearchScreen';
@@ -150,6 +151,7 @@ export function ScreenRouter({ section, item, ctx, setCtx }: ScreenRouterProps):
   }
   if (key === 'stories/read')        return <ReadStoryFileScreen ctx={ictx} setCtx={set} />;
   if (key === 'stories/timeline')    return <TimelineScreen ctx={ictx} setCtx={set} />;
+  if (key === 'stories/world')       return <CampaignWorldScreen ctx={ictx} setCtx={set} />;
   if (key === 'stories/new-series')  return <NewSeriesScreen ctx={ictx} setCtx={set} />;
   if (key === 'stories/arcs')        return <StoryArcScreen ctx={ictx} setCtx={set} />;
 

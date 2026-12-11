@@ -324,6 +324,7 @@ export function CreateCharacterScreen({ ctx }: ScreenProps): React.ReactElement 
         body: JSON.stringify({
           className: form.className, level: form.level,
           species: form.species.trim(), subspecies: form.subspecies.trim() || null,
+          campaign: activeCampaign?.id ?? null,
         }),
       });
       const data = (await res.json()) as {
@@ -361,7 +362,8 @@ export function CreateCharacterScreen({ ctx }: ScreenProps): React.ReactElement 
     } finally {
       setLoadingSkills(false);
     }
-  }, [form.className, form.level, form.species, form.subspecies, bgDefinition, backgroundEquipmentChoices]);
+  }, [form.className, form.level, form.species, form.subspecies, bgDefinition, backgroundEquipmentChoices,
+    activeCampaign]);
 
   const toggleGranted = (skill: string): void => {
     setGrantedSel(prev => (prev.includes(skill) ? prev.filter(s => s !== skill) : [...prev, skill]));
@@ -424,7 +426,7 @@ export function CreateCharacterScreen({ ctx }: ScreenProps): React.ReactElement 
       const res = await fetch('/api/resolve-background', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ name }),
+        body:    JSON.stringify({ name, campaign: activeCampaign?.id ?? null }),
       });
       const data = (await res.json()) as { background?: {
         ability_options?: string[]; feat?: string; feat_description?: string; skills?: string[];
@@ -444,7 +446,7 @@ export function CreateCharacterScreen({ ctx }: ScreenProps): React.ReactElement 
     } finally {
       setResolvingBg(false);
     }
-  }, [form.background, isHomebrewBackground, bgDefinition]);
+  }, [form.background, isHomebrewBackground, bgDefinition, activeCampaign]);
 
   const goNext = async (): Promise<void> => {
     if (STEPS[step] === 'Identity') await resolveBackground();

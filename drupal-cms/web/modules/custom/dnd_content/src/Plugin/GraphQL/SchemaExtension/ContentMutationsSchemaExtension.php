@@ -199,6 +199,76 @@ class ContentMutationsSchemaExtension extends SdlSchemaExtensionPluginBase {
     );
 
     $this->registerWikiCacheResolvers($registry, $builder);
+    $this->registerCampaignWorldResolvers($registry, $builder);
+  }
+
+  /**
+   * Register the campaign world query and mutations.
+   *
+   * One producer serves all four; the operation is fixed per field. World and
+   * note records are flat arrays, so their fields are key lookups.
+   *
+   * @param \Drupal\graphql\GraphQL\ResolverRegistryInterface $registry
+   *   The resolver registry.
+   * @param \Drupal\graphql\GraphQL\ResolverBuilder $builder
+   *   The resolver builder.
+   */
+  private function registerCampaignWorldResolvers(
+    ResolverRegistryInterface $registry,
+    ResolverBuilder $builder,
+  ): void {
+    $registry->addFieldResolver(
+      'Query',
+      'campaignWorld',
+      $builder->produce('campaign_world_operation')
+        ->map('operation', $builder->fromValue('read'))
+        ->map('campaign', $builder->fromArgument('campaign')),
+    );
+
+    $registry->addFieldResolver(
+      'Mutation',
+      'updateCampaignWorld',
+      $builder->produce('campaign_world_operation')
+        ->map('operation', $builder->fromValue('settings'))
+        ->map('campaign', $builder->fromArgument('campaign'))
+        ->map('payload', $builder->fromArgument('payload')),
+    );
+
+    $registry->addFieldResolver(
+      'Mutation',
+      'saveWorldNote',
+      $builder->produce('campaign_world_operation')
+        ->map('operation', $builder->fromValue('save_note'))
+        ->map('id', $builder->fromArgument('id'))
+        ->map('kind', $builder->fromArgument('kind'))
+        ->map('name', $builder->fromArgument('name'))
+        ->map('text', $builder->fromArgument('text'))
+        ->map('campaign_ids', $builder->fromArgument('campaignIds')),
+    );
+
+    $registry->addFieldResolver(
+      'Mutation',
+      'clearWorldNote',
+      $builder->produce('campaign_world_operation')
+        ->map('operation', $builder->fromValue('clear_note'))
+        ->map('id', $builder->fromArgument('id')),
+    );
+
+    $shapes = [
+      'CampaignWorld' => ['id', 'name', 'loreWikiUrl', 'rulesWikiUrl', 'noLoreWiki', 'notes'],
+      'WorldNote' => ['id', 'kind', 'name', 'text', 'campaignIds'],
+    ];
+    foreach ($shapes as $type => $fields) {
+      foreach ($fields as $field) {
+        $registry->addFieldResolver(
+          $type,
+          $field,
+          $builder->produce('wiki_cache_entry_field')
+            ->map('entry', $builder->fromParent())
+            ->map('field', $builder->fromValue($field)),
+        );
+      }
+    }
   }
 
   /**

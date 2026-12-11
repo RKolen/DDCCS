@@ -4,6 +4,9 @@ status: true
 dependencies:
   config:
     - field.field.taxonomy_term.locations.field_location_type
+    - field.field.taxonomy_term.locations.field_lore_context
+    - field.field.taxonomy_term.locations.field_source_url
+    - field.field.taxonomy_term.locations.field_world_campaigns
     - taxonomy.vocabulary.locations
   module:
     - path
@@ -24,6 +27,16 @@ content:
   field_location_type:
     type: entity_reference_autocomplete
     weight: 1
+    region: content
+    settings:
+      match_operator: CONTAINS
+      match_limit: 10
+      size: 60
+      placeholder: ''
+    third_party_settings: {  }
+  field_world_campaigns:
+    type: entity_reference_autocomplete
+    weight: 20
     region: content
     settings:
       match_operator: CONTAINS
@@ -59,4 +72,6 @@ content:
     settings:
       display_label: true
     third_party_settings: {  }
-hidden: {  }
+hidden:
+  field_lore_context: true
+  field_source_url: true

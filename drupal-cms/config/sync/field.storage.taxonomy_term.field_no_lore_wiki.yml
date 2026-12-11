@@ -1,0 +1,18 @@
+uuid: c321a72e-d81e-4e23-ad3d-cbcbdf5a4368
+langcode: en
+status: true
+dependencies:
+  module:
+    - taxonomy
+id: taxonomy_term.field_no_lore_wiki
+field_name: field_no_lore_wiki
+entity_type: taxonomy_term
+type: boolean
+settings: {  }
+module: core
+locked: false
+cardinality: 1
+translatable: true
+indexes: {  }
+persist_with_no_fields: false
+custom_storage: false

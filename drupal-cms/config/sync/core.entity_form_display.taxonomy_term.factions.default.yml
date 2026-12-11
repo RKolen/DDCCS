@@ -1,0 +1,66 @@
+uuid: 715f95db-5735-4f54-8f7b-b405eb70041a
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.field.taxonomy_term.factions.field_lore_context
+    - field.field.taxonomy_term.factions.field_source_url
+    - field.field.taxonomy_term.factions.field_world_campaigns
+    - taxonomy.vocabulary.factions
+  module:
+    - path
+    - text
+id: taxonomy_term.factions.default
+targetEntityType: taxonomy_term
+bundle: factions
+mode: default
+content:
+  description:
+    type: text_textfield
+    weight: 0
+    region: content
+    settings:
+      size: 60
+      placeholder: ''
+    third_party_settings: {  }
+  field_world_campaigns:
+    type: entity_reference_autocomplete
+    weight: 20
+    region: content
+    settings:
+      match_operator: CONTAINS
+      match_limit: 10
+      size: 60
+      placeholder: ''
+    third_party_settings: {  }
+  langcode:
+    type: language_select
+    weight: 2
+    region: content
+    settings:
+      include_locked: true
+    third_party_settings: {  }
+  name:
+    type: string_textfield
+    weight: -5
+    region: content
+    settings:
+      size: 60
+      placeholder: ''
+    third_party_settings: {  }
+  path:
+    type: path
+    weight: 30
+    region: content
+    settings: {  }
+    third_party_settings: {  }
+  status:
+    type: boolean_checkbox
+    weight: 100
+    region: content
+    settings:
+      display_label: true
+    third_party_settings: {  }
+hidden:
+  field_lore_context: true
+  field_source_url: true

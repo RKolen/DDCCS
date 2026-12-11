@@ -1,0 +1,21 @@
+uuid: c2f9720d-3cab-4378-8c59-52e144117ffe
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.taxonomy_term.field_no_lore_wiki
+    - taxonomy.vocabulary.campaign
+id: taxonomy_term.campaign.field_no_lore_wiki
+field_name: field_no_lore_wiki
+entity_type: taxonomy_term
+bundle: campaign
+label: 'This world has no wiki'
+description: "A homebrew world: lore lookups use only the world notes and never another world's wiki."
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  on_label: 'On'
+  off_label: 'Off'
+field_type: boolean

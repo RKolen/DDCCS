@@ -291,6 +291,96 @@ extend type Mutation {
 }
 
 """
+The world a campaign plays in. Lore is looked up in three tiers: the world
+notes (the table's own version, where it departs from published lore), then
+the campaign's lore wiki, then the machine's default wiki (RAG_WIKI_BASE_URL),
+which the caller applies when loreWikiUrl is empty.
+"""
+type CampaignWorld {
+  "UUID of the campaign taxonomy term."
+  id: String!
+  "The campaign name."
+  name: String!
+  "The campaign's own lore wiki (its /wiki address), or empty for the default."
+  loreWikiUrl: String!
+  "The campaign's own rules wiki, or empty for the default."
+  rulesWikiUrl: String!
+  "TRUE for a world with no wiki: only the notes are used, never a wiki."
+  noLoreWiki: Boolean!
+  "The world notes that apply to this campaign, by name."
+  notes: [WorldNote!]!
+}
+
+"""
+The table's own version of a place, faction or topic. Stored on a locations,
+factions or lore_tags term (its Lore context), linked to the campaigns whose
+world it belongs to. Where it disagrees with the wiki, it wins.
+"""
+type WorldNote {
+  "UUID of the term holding the note."
+  id: String!
+  "location, faction or topic."
+  kind: String!
+  "The name, as the wiki would title it."
+  name: String!
+  "The table's version."
+  text: String!
+  "UUIDs of the campaigns the note applies to."
+  campaignIds: [String!]!
+}
+
+extend type Query {
+  """
+  A campaign's world: its wiki settings and world notes. NULL when no campaign
+  has that UUID or name.
+  """
+  campaignWorld(
+    "UUID or exact name of the campaign taxonomy term."
+    campaign: String!
+  ): CampaignWorld
+}
+
+extend type Mutation {
+  """
+  Write a campaign's wiki settings from a partial JSON patch with any of
+  loreWikiUrl, rulesWikiUrl (http(s) addresses; empty clears) and noLoreWiki
+  (true or false). Returns the updated world.
+  """
+  updateCampaignWorld(
+    "UUID or exact name of the campaign taxonomy term."
+    campaign: String!
+    "JSON-encoded map of settings to write."
+    payload: String!
+  ): CampaignWorld
+
+  """
+  Create or update a world note. Without an id, a term of that kind with the
+  same name is reused when one exists, so a note never duplicates a place.
+  """
+  saveWorldNote(
+    "UUID of the note to update; omit for a new note."
+    id: String
+    "location, faction or topic."
+    kind: String!
+    "The name, as the wiki would title it."
+    name: String!
+    "The table's version."
+    text: String!
+    "UUIDs of the campaigns the note applies to (at least one)."
+    campaignIds: [String!]!
+  ): WorldNote
+
+  """
+  Remove a world note. The term stays, since stories may reference it; only its
+  note text and campaigns are cleared. Returns TRUE.
+  """
+  clearWorldNote(
+    "UUID of the note."
+    id: String!
+  ): Boolean!
+}
+
+"""
 A cached wiki page, stored as a wiki_cache node and keyed by the MD5 hash of
 its URL. Internal to the Python RAG system's DrupalWikiCache - deliberately
 kept out of graphql_compose so Gatsby never sources these nodes.

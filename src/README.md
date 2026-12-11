@@ -1,4 +1,4 @@
-﻿# D&D Character Consultant System - Python Engine
+# D&D Character Consultant System - Python Engine
 
 This directory contains the **Python engine** — the backend that powers the
 whole system. It handles AI, RAG/semantic search, JSON validation, the calendar
@@ -144,6 +144,7 @@ src/
 |-- ai/                 # AI integration
 |   |-- ai_client.py           # AI client interface (includes embed() for vectors)
 |   |-- rag_system.py          # RAG (Retrieval Augmented Generation); /wiki base URLs read via api.php
+|   |-- campaign_world.py      # A campaign's world notes and lore/rules wikis (rag_for_campaign)
 |   |-- abilities_rag.py       # Reusable rules resolver: abilities/features, backgrounds, feats, class tools, subclass features (via RAG_RULES_BASE_URL wiki)
 |   |-- spells_rag.py          # Spell stat-block resolver from spell:{slug} wiki pages
 |   |-- equipment_rag.py       # Equipment + tool item catalogue: descriptions/types + tool proficiency categories (via RAG_RULES_BASE_URL wiki)
@@ -608,15 +609,18 @@ python -m src.handoff list                    # open hand-off jobs
 python -m src.handoff claim <id>              # claim; prints the prompt as JSON
 python -m src.handoff complete <id> --text-file <path> [--message <text>]
 python -m src.handoff fail <id> --reason <text>
-python -m src.handoff lore <page> [--query <words> | --all]   # setting lore
+python -m src.handoff lore <page> [--campaign <name>] [--query <words> | --all]   # setting lore
 ```
 
-`lore` reads the campaign-setting wiki (`RAG_WIKI_BASE_URL`) through the RAG
-wiki client, so pages are cached in Drupal and only the page title reaches the
-wiki; `--query` is matched against the cached sections locally. Without
-options it prints the page summary and its section titles, so an agent can
-look up a city, then the districts and nearby places it names, before writing
-about them instead of inventing them.
+`lore` answers for one campaign's world (`--campaign`, which `claim` prints):
+first the table's own world note on the page, if any, then the campaign's lore
+wiki - see "Campaign worlds" below. Without `--campaign` it reads the default
+wiki (`RAG_WIKI_BASE_URL`). Pages go through the RAG wiki client, so they are
+cached in Drupal and only the page title reaches the wiki; `--query` is
+matched against the cached sections locally. Without options it prints the
+page summary and its section titles, so an agent can look up a city, then the
+districts and nearby places it names, before writing about them instead of
+inventing them.
 
 `claim` builds the prompt before claiming, so an unreachable console leaves the
 job queued rather than claimed and stranded. The prompt comes from the
@@ -629,6 +633,28 @@ Run from a shell that `start.sh` / `start.ps1` did not set up, the CLI loads
 the project `.env` itself and, if `MKCERT_CA` is unset, asks `mkcert -CAROOT`
 for the CA that signs the DDEV certificate. It needs `GATSBY_HOST` and
 `GATSBY_PORT` to reach the console.
+
+### Campaign worlds (`src/ai/campaign_world.py`)
+
+Campaigns play in different worlds, so lore is looked up per campaign, most
+specific first:
+
+1. **World notes** - the table's own version of a place, faction or topic, set
+   on the console's campaign screen. A note wins wherever it and the wiki
+   disagree.
+2. **The campaign's lore wiki**, or nothing for a campaign marked as having no
+   wiki (a homebrew world: only its notes are used).
+3. **The default** - `RAG_WIKI_BASE_URL`, for a campaign with no wiki of its
+   own.
+
+Rules follow the same pattern without notes: the campaign's rules wiki, or
+`RAG_RULES_BASE_URL`. `rag_for_campaign(name)` returns a `RAGSystem` for the
+campaign's wikis (one per pair of wikis, built once); every rules helper
+(`get_abilities`, `get_background`, `lookup_spell`,
+`get_equipment_descriptions`, `get_class_plan`) takes it as `rag=`, and the
+sidecar's rules routes take an optional `campaign` to do so. The page cache is
+keyed by the full page URL, so wikis never share entries; semantic lore from
+Milvus is filtered to the campaign's wiki.
 
 ### Index and Drupal utilities
 

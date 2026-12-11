@@ -19,6 +19,25 @@ from src.utils.npc_lookup_helper import load_relevant_npcs_for_prompt
 from src.utils.path_utils import get_characters_dir
 
 
+def wiki_filter(wiki_base_url: str) -> str:
+    """Return the Milvus filter for pages under one wiki.
+
+    Args:
+        wiki_base_url: The wiki's base URL; empty means no filter.
+
+    Returns:
+        A ``page_url like "<base>/%"`` expression, or an empty string. A URL
+        holding a quote or backslash cannot be a wiki address and gets a
+        filter that matches nothing rather than a broken expression.
+    """
+    base = wiki_base_url.strip().rstrip("/")
+    if not base:
+        return ""
+    if '"' in base or "\\" in base:
+        return 'page_url == ""'
+    return f'page_url like "{base}/%"'
+
+
 class SemanticRetriever:
     """Retrieves contextually relevant data for AI prompt construction.
 
@@ -141,13 +160,15 @@ class SemanticRetriever:
         return self._filter_by_threshold(hits)
 
     def get_relevant_lore(
-        self, query: str, top_k: Optional[int] = None
+        self, query: str, top_k: Optional[int] = None, wiki_base_url: str = ""
     ) -> List[Dict[str, Any]]:
         """Return relevant wiki / lore content chunks.
 
         Args:
             query: Topic or phrase to search for in cached wiki content.
             top_k: Override default result count.
+            wiki_base_url: Only pages under this wiki, when given. The index
+                holds every wiki's pages, so a campaign passes its own.
 
         Returns:
             List of result dicts with keys: page_url, page_title,
@@ -162,6 +183,7 @@ class SemanticRetriever:
             "wiki_pages",
             vec,
             top_k=top_k or self._top_k,
+            expr=wiki_filter(wiki_base_url),
         )
         return self._filter_by_threshold(hits)
 

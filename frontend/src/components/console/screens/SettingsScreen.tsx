@@ -203,12 +203,13 @@ function RAGConfigPane(): React.ReactElement {
       <div className="form-grid">
         <label className="form-row toggle-row"><span>Enabled</span><Toggle defaultOn={true} /></label>
         <label className="form-row">
-          <span>Wiki base URL</span>
+          <span>Default lore wiki</span>
           <input type="text" defaultValue={envRagWikiUrl} placeholder="set GATSBY_RAG_WIKI_URL" />
+          <small>For campaigns without their own: set per campaign in Stories, Campaign World &amp; Lore.</small>
           <EnvNote variable="GATSBY_RAG_WIKI_URL" />
         </label>
         <label className="form-row">
-          <span>Rules base URL</span>
+          <span>Default rules wiki</span>
           <input type="text" defaultValue={envRagRulesUrl} placeholder="set GATSBY_RAG_RULES_URL" />
           <EnvNote variable="GATSBY_RAG_RULES_URL" />
         </label>

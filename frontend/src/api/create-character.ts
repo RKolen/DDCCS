@@ -140,12 +140,13 @@ interface EquipmentDescribeResponse {
 async function describeEquipment(
   sidecarUrl: string,
   names: string[],
+  campaign: string | null,
 ): Promise<Record<string, EquipmentItemInfo>> {
   try {
     const describeRes = await fetch(`${sidecarUrl}/character/equipment/describe`, {
       method:  'POST',
       headers: sidecarHeaders(),
-      body:    JSON.stringify({ names }),
+      body:    JSON.stringify({ names, campaign }),
     });
     if (!describeRes.ok) return {};
     const payload = (await describeRes.json()) as EquipmentDescribeResponse;
@@ -198,6 +199,8 @@ export default async function handler(
         race:           body.species ?? 'Human',
         subspecies:     body.subspecies ?? null,
         subclass:       body.subclass ?? null,
+        // The campaign's own rules wiki, when it has one.
+        campaign:       body.campaignId ?? null,
       }),
     });
   } catch (err) {
@@ -236,7 +239,7 @@ export default async function handler(
   character.gold = body.gold ?? 0;
   const describeNames = Array.from(new Set([...equipment, ...(body.tools ?? [])]));
   if (describeNames.length > 0) {
-    const descriptions = await describeEquipment(sidecarUrl, describeNames);
+    const descriptions = await describeEquipment(sidecarUrl, describeNames, body.campaignId ?? null);
     if (Object.keys(descriptions).length > 0) {
       character.equipment_descriptions = descriptions;
     }

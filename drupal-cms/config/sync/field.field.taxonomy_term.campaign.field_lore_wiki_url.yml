@@ -1,0 +1,19 @@
+uuid: 7b73b43e-9df1-47d9-b108-28114fceced1
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.taxonomy_term.field_lore_wiki_url
+    - taxonomy.vocabulary.campaign
+id: taxonomy_term.campaign.field_lore_wiki_url
+field_name: field_lore_wiki_url
+entity_type: taxonomy_term
+bundle: campaign
+label: 'Lore wiki URL'
+description: "The setting wiki for this campaign's world (its /wiki address). Empty uses RAG_WIKI_BASE_URL from .env."
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings: {  }
+field_type: string

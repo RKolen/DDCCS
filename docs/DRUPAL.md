@@ -333,6 +333,42 @@ story it queues a `dnd_session_summary` job, which summarises the session with
 the fast LLM and refreshes the overview (`store-session-summary.ts`); the gitignored
 `frontend/scripts/backfill-summaries.mjs` backfills existing campaigns.
 
+### Campaign worlds (wikis and world notes)
+
+Campaigns play in different worlds, so the `campaign` vocab also carries the
+world's lore sources:
+
+- `field_lore_wiki_url` (string) - the world's setting wiki, its `/wiki`
+  address. Empty means the machine default (`RAG_WIKI_BASE_URL`).
+- `field_no_lore_wiki` (boolean) - a homebrew world with no wiki: lookups use
+  only its world notes and never fall back to another world's wiki.
+- `field_rules_wiki_url` (string) - a rules wiki for this campaign only. Empty
+  means `RAG_RULES_BASE_URL`.
+
+**World notes** are the table's own version of a place, faction or topic,
+where it departs from published lore. A note is a `locations`, `factions` or
+`lore_tags` term with `field_lore_context` (its text) filled in and
+`field_world_campaigns` (-> `campaign` terms, unlimited) naming the campaigns
+whose world it belongs to, so campaigns in one world can share notes. A note
+wins over the wiki wherever they disagree.
+
+None of this goes through graphql_compose. The `dnd_content` module serves it
+through the `CampaignWorld` service and one producer
+(`campaign_world_operation`):
+
+- `campaignWorld(campaign)` - `{ id, name, loreWikiUrl, rulesWikiUrl,
+  noLoreWiki, notes { id, kind, name, text, campaignIds } }`; `campaign` is the
+  term UUID or exact name.
+- `updateCampaignWorld(campaign, payload)` - a JSON patch of `loreWikiUrl`,
+  `rulesWikiUrl` (http(s) only; empty clears) and `noLoreWiki`.
+- `saveWorldNote(id?, kind, name, text, campaignIds)` - `kind` is `location`,
+  `faction` or `topic`. Without an id, an existing term of that kind and name
+  is reused, so a note never duplicates a place the stories reference.
+- `clearWorldNote(id)` - clears the note text and campaigns; the term stays.
+
+These need the `gatsby_user` role's `edit terms in campaign` plus `create` and
+`edit terms in` `locations`, `factions` and `lore_tags`.
+
 ### Class grants (`class_grant` paragraph)
 
 The `class` and `subclasses` taxonomies are the source of truth for what a class

@@ -15,7 +15,8 @@ use Drupal\graphql\Plugin\GraphQL\DataProducer\DataProducerPluginBase;
  * Cache entries are flattened to plain arrays by the lookup and upsert
  * producers rather than being returned as nodes, so every WikiCacheEntry field
  * is a key lookup; this producer is what the schema extension maps each of
- * them through.
+ * them through. The campaign world records (CampaignWorld, WorldNote) are flat
+ * arrays too and are read the same way.
  */
 #[DataProducer(
   id: "wiki_cache_entry_field",

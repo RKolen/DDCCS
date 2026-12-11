@@ -115,4 +115,7 @@ permissions:
   - 'edit any story_arc content'
   - 'edit any wiki_cache content'
   - 'edit terms in campaign'
+  - 'edit terms in factions'
+  - 'edit terms in locations'
+  - 'edit terms in lore_tags'
   - 'view media'

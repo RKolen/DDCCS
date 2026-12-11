@@ -1,0 +1,24 @@
+uuid: de543b28-a8b5-4d91-8b96-9280eba53765
+langcode: en
+status: true
+dependencies:
+  config:
+    - field.storage.taxonomy_term.field_world_campaigns
+    - taxonomy.vocabulary.campaign
+    - taxonomy.vocabulary.lore_tags
+id: taxonomy_term.lore_tags.field_world_campaigns
+field_name: field_world_campaigns
+entity_type: taxonomy_term
+bundle: lore_tags
+label: Campaigns
+description: "The campaigns whose world this note belongs to. Its Lore context is the table's own version and overrides the wiki."
+required: false
+translatable: true
+default_value: {  }
+default_value_callback: ''
+settings:
+  handler: 'default:taxonomy_term'
+  handler_settings:
+    target_bundles:
+      campaign: campaign
+field_type: entity_reference

@@ -120,7 +120,9 @@ and narration are local services either way.
   dialogue is segmented by speaker and each character narrates in their own
   configured voice, pitch, and speed.
 - **RAG, spotlight, calendar/timeline** — rules- and lore-aware retrieval,
-  spotlight scoring, and in-world date tracking from the Python engine.
+  spotlight scoring, and in-world date tracking from the Python engine. Each
+  campaign reads its own world's wiki, and your own world notes win over it
+  where your table's world departs from the published lore.
 
 Because a CPU model run takes minutes, the long jobs (portraits, arc analysis,
 story generation, session summaries) are **queued and run one at a time** on the

@@ -22,6 +22,7 @@ def run_all_ai_tests():
         ("test_ai_env_config", "AI Environment Configuration"),
         ("test_ai_client", "AI Client Interface"),
         ("test_rag_system", "RAG System Tests"),
+        ("test_campaign_world", "Campaign World (notes and wikis) Tests"),
         ("test_abilities_rag", "Abilities RAG Resolver Tests"),
         ("test_catalog_rag", "Catalogue RAG Resolver Tests"),
         ("test_spells_rag", "Spell RAG Resolver Tests"),

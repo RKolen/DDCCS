@@ -13,6 +13,8 @@ interface SkillPlanBody {
   level:       number;
   species?:    string;
   subspecies?: string | null;
+  /** The active campaign (UUID or name): its own rules wiki, when it has one. */
+  campaign?:   string | null;
 }
 
 export default async function handler(
@@ -46,6 +48,7 @@ export default async function handler(
         level:      body.level,
         race:       body.species ?? 'Human',
         subspecies: body.subspecies ?? null,
+        campaign:   body.campaign ?? null,
       }),
     });
   } catch (err) {

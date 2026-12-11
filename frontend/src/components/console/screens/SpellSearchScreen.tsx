@@ -74,7 +74,9 @@ function toRecord(data: LookupSpell): SpellRecord {
   };
 }
 
-export function SpellSearchScreen(_props: ScreenProps): React.ReactElement {
+export function SpellSearchScreen({ ctx }: ScreenProps): React.ReactElement {
+  // The active campaign's own rules wiki is searched, when it has one.
+  const campaignName = (ctx.activeCampaignName as string | null | undefined) ?? null;
   const vault = useStaticQuery<VaultQuery>(graphql`
     query ConsoleSpellVaultTitles {
       drupal {
@@ -116,7 +118,7 @@ export function SpellSearchScreen(_props: ScreenProps): React.ReactElement {
       const res = await fetch('/api/lookup-spell', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ name, campaign: campaignName }),
       });
       const payload = (await res.json()) as LookupResponse;
       if (!res.ok || payload.error != null) {

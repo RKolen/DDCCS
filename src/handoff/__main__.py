@@ -6,12 +6,13 @@ Usage (from the project root, with the project's virtualenv Python)::
     python -m src.handoff claim <job id>
     python -m src.handoff complete <job id> --text-file <path> [--message <text>]
     python -m src.handoff fail <job id> --reason <text>
-    python -m src.handoff lore <page> [--query <words> | --all]
+    python -m src.handoff lore <page> [--campaign <name>] [--query <words> | --all]
 
 ``claim`` prints the job and the prompt to work it from as JSON. ``lore``
-prints a setting-wiki page: its summary and section titles, the sections
-matching ``--query``, or all of it. Output is ASCII-escaped JSON so it
-survives any console encoding.
+prints what is known about a place for the campaign's world: the table's own
+note on it (which wins), then the wiki page - its summary and section titles,
+the sections matching ``--query``, or all of it. Output is ASCII-escaped JSON
+so it survives any console encoding.
 """
 
 import argparse
@@ -19,6 +20,7 @@ import json
 import sys
 from typing import Any, Dict, List, Optional
 
+from src.ai.campaign_world import load_campaign_world
 from src.handoff.handoff_client import (
     HandoffError,
     HandoffJob,
@@ -46,6 +48,24 @@ def _job_summary(job: HandoffJob) -> Dict[str, Any]:
     return {"id": job.job_id, "type": job.job_type, "state": job.state, "label": job.label}
 
 
+def _job_campaign(job: HandoffJob) -> str:
+    """Return the campaign a job is for, as ``lore --campaign`` takes it.
+
+    Args:
+        job: The job.
+
+    Returns:
+        The campaign name (or its UUID when only that is known), or empty.
+    """
+    for holder in (job.request, job.request.get("story")):
+        if isinstance(holder, dict):
+            for key in ("campaignName", "campaignId"):
+                value = holder.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    return ""
+
+
 def _print(data: Any) -> None:
     """Print data as ASCII-escaped JSON.
 
@@ -71,6 +91,7 @@ def _cmd_claim(args: argparse.Namespace) -> None:
     job = claim_job(args.job_id)
     _print({
         "job": _job_summary(job),
+        "campaign": _job_campaign(job),
         "targetWords": prompt.target_words,
         "prompt": prompt.prompt,
     })
@@ -90,8 +111,13 @@ def _cmd_fail(args: argparse.Namespace) -> None:
 
 
 def _cmd_lore(args: argparse.Namespace) -> None:
-    """Print setting lore for a page from the campaign-setting wiki."""
-    _print(lookup_lore(args.page, query=args.query or "", whole=args.all))
+    """Print setting lore for a page: the table's note, then the wiki."""
+    world = None
+    if args.campaign:
+        world = load_campaign_world(args.campaign)
+        if world is None:
+            raise HandoffError(f"No campaign named '{args.campaign}' could be read from Drupal.")
+    _print(lookup_lore(args.page, query=args.query or "", whole=args.all, world=world))
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -120,8 +146,12 @@ def _parser() -> argparse.ArgumentParser:
     fail.add_argument("--reason", required=True, help="Why the work could not be finished.")
     fail.set_defaults(run=_cmd_fail)
 
-    lore = commands.add_parser("lore", help="Look a place or topic up on the setting wiki.")
+    lore = commands.add_parser("lore", help="Look a place or topic up for a campaign's world.")
     lore.add_argument("page", help="Wiki page title, e.g. a city or a district.")
+    lore.add_argument(
+        "--campaign",
+        help="The job's campaign: its world notes and its own wiki. Omit for the default wiki.",
+    )
     pick = lore.add_mutually_exclusive_group()
     pick.add_argument("--query", help="Words to find; prints the best-matching sections.")
     pick.add_argument("--all", action="store_true", help="Print every section.")

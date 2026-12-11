@@ -70,7 +70,11 @@ class SpotlightResponse(BaseModel):
 
 
 class BuildCharacterRequest(BaseModel):
-    """Request to derive a character sheet from a class template."""
+    """Request to derive a character sheet from a class template.
+
+    `campaign` (optional) reads that campaign's rules wiki instead of the
+    machine's default (`RAG_RULES_BASE_URL`).
+    """
 
     name: str
     class_name: str
@@ -81,6 +85,7 @@ class BuildCharacterRequest(BaseModel):
     race: str = "Human"
     subspecies: Optional[str] = None
     skills: List[str] = Field(default_factory=list)
+    campaign: Optional[str] = None
 
     @field_validator("name", "class_name")
     @classmethod
@@ -114,9 +119,14 @@ class BuildCharacterResponse(BaseModel):
 
 
 class ResolveBackgroundRequest(BaseModel):
-    """Request to resolve a background's granted data from the rules wiki."""
+    """Request to resolve a background's granted data from the rules wiki.
+
+    `campaign` (optional) reads that campaign's rules wiki instead of the
+    machine's default (`RAG_RULES_BASE_URL`).
+    """
 
     name: str
+    campaign: Optional[str] = None
 
     @field_validator("name")
     @classmethod
@@ -149,9 +159,14 @@ class ResolveBackgroundResponse(BaseModel):
 
 
 class SpellLookupRequest(BaseModel):
-    """Request to resolve a spell's stat block from the rules wiki."""
+    """Request to resolve a spell's stat block from the rules wiki.
+
+    `campaign` (optional) reads that campaign's rules wiki instead of the
+    machine's default (`RAG_RULES_BASE_URL`).
+    """
 
     name: str
+    campaign: Optional[str] = None
 
     @field_validator("name")
     @classmethod
@@ -185,12 +200,17 @@ class SpellLookupResponse(BaseModel):
 
 
 class SkillPlanRequest(BaseModel):
-    """Request for a character's class + species/subspecies skill plan."""
+    """Request for a character's class + species/subspecies skill plan.
+
+    `campaign` (optional) reads that campaign's rules wiki instead of the
+    machine's default (`RAG_RULES_BASE_URL`).
+    """
 
     class_name: str
     level: int = Field(default=1, ge=1, le=20)
     race: str = "Human"
     subspecies: Optional[str] = None
+    campaign: Optional[str] = None
 
 
 class SkillPlanResponse(BaseModel):
@@ -200,7 +220,7 @@ class SkillPlanResponse(BaseModel):
     ``choices`` is a list of {id, label, count, from, kind} where ``kind`` is
     one of skill/tool/skill_or_tool (an empty ``from`` means any of that kind).
     ``equipment_choices`` are the class starting-equipment groups (each {id,
-    label, items:[{name, item_type}], gold} — take the items or the gold).
+    label, items:[{name, item_type}], gold} â€” take the items or the gold).
     ``subclass`` is {level, options:[names]} when the class chooses a subclass.
     ``source`` is "taxonomy" when the class plan came from the class taxonomy,
     else "template".
@@ -216,9 +236,14 @@ class SkillPlanResponse(BaseModel):
 
 
 class EquipmentDescribeRequest(BaseModel):
-    """Request to resolve descriptions and types for a list of item names."""
+    """Request to resolve descriptions and types for a list of item names.
+
+    `campaign` (optional) reads that campaign's rules wiki instead of the
+    machine's default (`RAG_RULES_BASE_URL`).
+    """
 
     names: List[str] = Field(default_factory=list)
+    campaign: Optional[str] = None
 
 
 class EquipmentItemInfo(BaseModel):
@@ -849,6 +874,61 @@ class FguBeatSheetResponse(BaseModel):
     """The beat sheet text, whispers excluded."""
 
     beat_sheet: str
+
+
+class LoreLookupRequest(BaseModel):
+    """A page to look up for one campaign's world."""
+
+    campaign: str
+    page: str
+
+    @field_validator("campaign", "page")
+    @classmethod
+    def strip_required(cls, value: str) -> str:
+        """Strip whitespace and reject a blank campaign or page.
+
+        Args:
+            value: Raw value.
+
+        Returns:
+            The stripped value.
+
+        Raises:
+            ValueError: If the value is empty after stripping.
+        """
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("must not be empty")
+        return stripped
+
+
+class LoreSectionModel(BaseModel):
+    """One wiki section."""
+
+    title: str = ""
+    content: str = ""
+
+
+class WorldNoteModel(BaseModel):
+    """The table's own version of a place, faction or topic."""
+
+    name: str
+    kind: str
+    text: str
+
+
+class LoreLookupResponse(BaseModel):
+    """What the campaign's world says about a page.
+
+    ``world_note`` is the table's version and wins over the wiki. ``wiki`` is
+    the wiki the page came from (empty when only the note covered it).
+    """
+
+    world_note: Optional[WorldNoteModel] = None
+    wiki: str = ""
+    title: str = ""
+    url: str = ""
+    sections: List[LoreSectionModel] = Field(default_factory=list)
 
 
 class ErrorResponse(BaseModel):

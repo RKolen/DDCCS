@@ -30,6 +30,11 @@ and campaign wiki integration.
    - Tests WikiClient initialization
    - Validates custom item filtering (homebrew blocking)
 
+   **test_campaign_world.py** - A campaign's world notes and wikis
+   - Note matching by name, and the lore/rules wiki tiers
+   - A world with no wiki never falls back to the default
+   - One RAG system per pair of wikis; the Milvus filter per wiki
+
 4. **test_catalog_rag.py** - Character-Creation Catalogue Resolver
    - Tests index-page parsing into catalogue entries, sorted by name
    - Validates each entry's sourcebook, read from its page's "Source:" line

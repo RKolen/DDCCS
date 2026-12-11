@@ -203,6 +203,16 @@ when there is one. The body is fetched per story through `story-body.ts`
 rather than carried in the console's page data, and the old "Read full story"
 link is gone — there is nothing left to go elsewhere for.
 
+`stories/world` (`CampaignWorldScreen`, "Campaign World & Lore") sets up the
+world the active campaign plays in, read and written live through
+`campaign-world.ts`. Lore is looked up per campaign, most specific first: the
+table's **world notes** (its own version of a place, faction or topic, which
+wins over the wiki), then the campaign's **lore wiki** (or none, for a homebrew
+world), then the `.env` default (`RAG_WIKI_BASE_URL`). A campaign can also set
+its own **rules wiki**; character creation and the spell lookup pass the active
+campaign so it is used. "Try a lookup" runs the same lookup a hand-off session
+does.
+
 `spells` was promoted out of `stories/spells` into a top-level section
 with its own `/spells/` topbar link — a compendium is not a property of a
 story. Console actions: `sp-list` (filterable vault), `sp-read` (the same
@@ -250,7 +260,7 @@ Drupal credentials.
 | -------- | ------ | -------- | ------- |
 | `campaigns.ts` | POST | Drupal (`createCampaign`) | Create a campaign |
 | `create-character.ts` | POST | Sidecar + Drupal (`createCharacter`, `addCharacterToCampaign`) | Derive a sheet via the sidecar, enrich equipment with descriptions/types (`/character/equipment/describe`), persist a source character, clone into the active campaign |
-| `resolve-background.ts` | POST | Sidecar | Resolve a background's granted data (skills/feat/abilities/gold/equipment) from the rules wiki (`RAG_RULES_BASE_URL`) |
+| `resolve-background.ts` | POST | Sidecar | Resolve a background's granted data (skills/feat/abilities/gold/equipment) from the rules wiki: the active campaign's own (`campaign`), else `RAG_RULES_BASE_URL` |
 | `skill-plan.ts` | POST | Sidecar | Class + species/subspecies plan for the skills step: granted + skill/tool choice groups, class equipment A/B choices (items vs gold), and the subclass choice (from the `class`/`subclasses` taxonomy, template/RAG fallback) |
 | `campaign-party.ts` | POST | Drupal (`addCharacterToCampaign`) | Add a character to a campaign |
 | `create-story.ts` | POST | Drupal (`createStory`, `enqueueAiJob`) | Persist a finished story (with the hooks kept in review, `hooks: string[]`), then queue a `dnd_session_summary` job for the recap and campaign overview and return at once (`summaryJobId`, or `summaryWarning` when queueing failed) |
@@ -267,7 +277,7 @@ Drupal credentials.
 | `extract-story-npcs.ts` | POST | Sidecar (`/arc-draft/npcs`) | Read the NPC cast a campaign's sessions name (`{ campaignName, recaps, party, known }` -> `{ npcs: [{ name, role, known }] }`). A separate call from `draft-arc`: the NPC roster is not the cast |
 | `create-npc.ts` | POST | Drupal (`createNpcStub`) | Create a minimal NPC for a campaign (name + one-line role + provenance). Returns the existing NPC when the campaign already has that name, so a rerun cannot duplicate |
 | `create-spell.ts` | POST | Drupal (`createSpell`) | Create a spells-vocabulary term (homebrew or wiki import). Returns the existing term when the name already exists; fills empty stub fields only |
-| `lookup-spell.ts` | POST | Sidecar (`/spells/lookup`) | Resolve an official spell's stat block from the rules wiki |
+| `lookup-spell.ts` | POST | Sidecar (`/spells/lookup`) | Resolve an official spell's stat block from the rules wiki (the active campaign's own, when it has one) |
 | `story-body.ts` | POST | Drupal (read one story) | One story's processed HTML (`{ storyId }` -> `{ title, storyNumber, body }`); no AI. Backs the console reader, which fetches per story rather than carrying every body in page data |
 | `summarize-session.ts` | POST | Ollama-compatible LLM (fast model) | Summarise one story body into a concise recap (`{ storyBody }` -> `{ summary }`) |
 | `campaign-overview.ts` | POST | Ollama-compatible LLM (fast model) | Synthesize per-session recaps into one "story so far" (`{ summaries }` -> `{ overview }`) |
@@ -290,6 +300,7 @@ Drupal credentials.
 | `update-voice.ts` | POST | Drupal (`updateCharacter`) | Save a character's voice id / pitch / speed (consultation voice mini-wizard) |
 | `spotlight.ts` | POST | Sidecar (`localhost:$SIDECAR_PORT`) | Spotlight scores for a party |
 | `handoff-run.ts` | POST / GET | Local agent CLI (`utils/agentRun.ts`) | POST `{ jobId }` starts one hidden agent session on a queued hand-off job (only after the operator agreed in the console's popup); GET `?id=` returns its progress `{ started, running, exitCode, events }`; GET with no id returns `{ available }`. Only a job id crosses the route, never a prompt or command |
+| `campaign-world.ts` | POST | Drupal (`campaignWorld`, `updateCampaignWorld`, `saveWorldNote`, `clearWorldNote`) + Sidecar (`/lore/lookup`) | A campaign's world, for the Campaign World & Lore screen: `read` (its lore and rules wiki, "no wiki" flag and world notes, plus the `.env` defaults an empty field falls back to), `settings`, `save-note`, `clear-note`, and `lookup` (what the world says about a page: the note, then the wiki) |
 | `fgu-import.ts` | POST | Sidecar (`/fgu/sessions`, `/fgu/beat-sheet`) | "Import from FGU": `{ action: 'sessions', campaign }` lists the campaign's FGU sessions; `{ action: 'beat-sheet', campaign, date, fight?, party? }` returns one session's or fight's beat sheet (never whispers) |
 | `generate-portrait.ts` | POST | Sidecar (`/character/portrait`) + Drupal (`setCharacterPortrait`) | Generate a character portrait with local ComfyUI (long, timeout-free call), then persist it onto the character's `field_image`; returns the new `imageUrl`. Accepts an explicit `positive` / `negative` prompt (blank falls back to the profile-built prompt and the standard negative), and an optional `referenceImageUrl` / `identityWeight` that keeps the character's likeness across a regeneration (IPAdapter); the response's `usedReference` says whether that was actually applied. Requires `COMFYUI_ENABLED=true` on the sidecar (503 otherwise) |
 | `list-portrait-media.ts` | GET | Drupal (`mediaImages`) | List image media from the library (`{ media: [{ id, name, url, alt }] }`) for the portrait picker; `?type=character_portrait` filters by `mediaType` so the browser only receives the relevant subset (pages through the 100-cap connection) |

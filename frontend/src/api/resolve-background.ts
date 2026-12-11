@@ -11,6 +11,8 @@ import { sidecarBaseUrl, sidecarHeaders } from '../utils/sidecar';
 
 interface ResolveBackgroundBody {
   name: string;
+  /** The active campaign (UUID or name): its own rules wiki, when it has one. */
+  campaign?: string | null;
 }
 
 interface SidecarBackground {
@@ -53,7 +55,7 @@ export default async function handler(
     sidecarRes = await fetch(`${base}/character/resolve-background`, {
       method:  'POST',
       headers: sidecarHeaders(),
-      body:    JSON.stringify({ name }),
+      body:    JSON.stringify({ name, campaign: body.campaign ?? null }),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

@@ -583,6 +583,7 @@ class RAGSystem:
             self.wiki_base_url = runtime_settings["wiki_base_url"]
             self.rules_base_url = runtime_settings["rules_base_url"]
             cache_ttl = int(runtime_settings["cache_ttl"])
+        self.cache_ttl = cache_ttl
 
         self.item_registry = item_registry
         if self.item_registry is None and ItemRegistry is not None:
@@ -609,7 +610,7 @@ class RAGSystem:
             logger.debug("RAG Lore Wiki initialized: %s", self.wiki_base_url)
         else:
             self.client = None
-            logger.warning("RAG_WIKI_BASE_URL not set - lore lookups disabled")
+            logger.warning("No lore wiki set - lore lookups disabled")
 
         if self.rules_base_url:
             self.rules_client = WikiClient(
@@ -629,6 +630,10 @@ class RAGSystem:
     def get_relevant_context(self, prompt: str, campaign_name: str) -> str:
         """Return semantically relevant lore context via Milvus when available.
 
+        Lore chunks come only from this system's lore wiki: the index holds
+        pages from every wiki ever cached, and another world's pages would
+        read as this one's. With no lore wiki there are no lore chunks.
+
         Args:
             prompt: Current AI prompt text.
             campaign_name: Active campaign name for story-chunk scoping.
@@ -641,7 +646,11 @@ class RAGSystem:
         retriever = SemanticRetriever()
         if not retriever.is_available():
             return ""
-        lore_chunks = retriever.get_relevant_lore(prompt)
+        lore_chunks = (
+            retriever.get_relevant_lore(prompt, wiki_base_url=self.wiki_base_url)
+            if self.wiki_base_url
+            else []
+        )
         story_chunks = retriever.get_relevant_story_context(prompt, campaign_name)
         parts: List[str] = []
         if lore_chunks:

@@ -13,6 +13,9 @@ setup_test_environment()
 lore = import_module("src.handoff.lore")
 cli = import_module("src.handoff.__main__")
 HandoffError = import_module("src.handoff.handoff_client").HandoffError
+_world_mod = import_module("src.ai.campaign_world")
+CampaignWorld = _world_mod.CampaignWorld
+_NOTE = _world_mod.WorldNote(name="The Shire", kind="location", text="Burned in the last war.")
 
 _SECTIONS: List[Dict[str, str]] = [
     {"title": "Introduction", "content": "Region: Eriador\n\nThe Shire is a land of hobbits."},
@@ -80,10 +83,63 @@ def test_cli_lore_off_exits_with_error() -> None:
     print("\n[TEST] cli lore - not configured")
     rag = MagicMock(client=None)
     with patch("src.handoff.__main__.prepare_environment"), \
-            patch("src.handoff.lore.get_rag_system", return_value=rag):
+            patch("src.handoff.lore.rag_for_world", return_value=rag):
         code = cli.main(["lore", "The Shire"])
     assert code == 1
     print("  [OK] Exit code 1")
+
+
+def test_lookup_lore_world_note_comes_first() -> None:
+    """The table's note is returned with the wiki page, ahead of it."""
+    print("\n[TEST] lookup_lore - world note and wiki")
+    world = CampaignWorld(name="Example Campaign", notes=(_NOTE,))
+    result = lore.lookup_lore("The Shire", client=_client(_page()), world=world)
+    assert list(result)[0] == "worldNote"
+    assert result["worldNote"]["text"] == _NOTE.text
+    assert result["sectionTitles"] == ["Introduction", "Hobbiton", "Bree"]
+    print("  [OK] Note first, wiki after")
+
+
+def test_lookup_lore_note_alone_when_wiki_lacks_page() -> None:
+    """A page the wiki lacks is still covered by the table's note."""
+    print("\n[TEST] lookup_lore - note only")
+    world = CampaignWorld(name="Example Campaign", notes=(_NOTE,))
+    result = lore.lookup_lore("the shire", client=_client(None), world=world)
+    assert result["worldNote"]["name"] == "The Shire"
+    assert result["sections"] == []
+    print("  [OK] Note alone")
+
+
+def test_lookup_lore_no_wiki_world_uses_notes_only() -> None:
+    """A world with no wiki never reads one, and says so when a note is missing."""
+    print("\n[TEST] lookup_lore - world with no wiki")
+    world = CampaignWorld(name="Example Campaign", no_lore_wiki=True, notes=(_NOTE,))
+    with patch("src.handoff.lore.rag_for_world", return_value=MagicMock(client=None)):
+        assert lore.lookup_lore("The Shire", world=world)["worldNote"]["kind"] == "location"
+        try:
+            lore.lookup_lore("Bree", world=world)
+        except HandoffError as exc:
+            assert "has no wiki" in str(exc)
+            print("  [OK] Notes only")
+            return
+    raise AssertionError("An uncovered page in a world with no wiki must raise HandoffError")
+
+
+def test_cli_claim_prints_the_campaign() -> None:
+    """claim names the job's campaign, for lore --campaign."""
+    print("\n[TEST] cli claim - campaign")
+    job = MagicMock(job_id="7", job_type="dnd_story_generation", state="processing",
+                    label="Story", request={"story": {"campaignName": "Example Campaign"}})
+    prompt = MagicMock(target_words=900, prompt="Write it.")
+    printed: List[Any] = []
+    with patch("src.handoff.__main__.prepare_environment"), \
+            patch("src.handoff.__main__.get_job", return_value=job), \
+            patch("src.handoff.__main__.fetch_prompt", return_value=prompt), \
+            patch("src.handoff.__main__.claim_job", return_value=job), \
+            patch("src.handoff.__main__._print", side_effect=printed.append):
+        assert cli.main(["claim", "7"]) == 0
+    assert printed[0]["campaign"] == "Example Campaign"
+    print("  [OK] Campaign printed")
 
 
 def run_all_tests() -> None:
@@ -93,6 +149,10 @@ def run_all_tests() -> None:
     test_lookup_lore_whole_returns_every_section()
     test_lookup_lore_missing_page_is_an_error()
     test_cli_lore_off_exits_with_error()
+    test_lookup_lore_world_note_comes_first()
+    test_lookup_lore_note_alone_when_wiki_lacks_page()
+    test_lookup_lore_no_wiki_world_uses_notes_only()
+    test_cli_claim_prints_the_campaign()
     print("\n[PASS] All lore lookup tests passed.")
 
 

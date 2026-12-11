@@ -325,7 +325,8 @@ Drupal dnd_handoff queue  <-- nothing in Drupal processes it
 agent session                      follows docs/HANDOFF_WORKER.md
    |  python -m src.handoff claim <id>
    |     -> console api/handoff-prompt      same prompt builder as the local runner
-   |  python -m src.handoff lore <place>    setting wiki, before describing places
+   |  python -m src.handoff lore <place> --campaign <c>
+   |                                        world note, then the campaign's wiki
    |  writes the result (temp folder, never the repository)
    |  python -m src.handoff complete <id>   result stored in the job type's own shape
    v
@@ -369,6 +370,29 @@ stores fetched wiki pages as `wiki_cache` nodes so the CMS owns the RAG cache
 and it survives restarts, over four GraphQL operations supplied by the
 `dnd_content` module: `wikiCacheEntry`, `wikiCacheCount`, `setWikiCacheEntry`,
 and `deleteWikiCacheEntry`.
+
+### Lore per campaign world
+
+Campaigns play in different worlds, so lore has three tiers, most specific
+first:
+
+```text
+lookup "<page>" for campaign C
+   1. C's world notes        Drupal (locations / factions / lore_tags terms
+                             linked to C) - the table's own version; it wins
+   2. C's lore wiki          field_lore_wiki_url on C's term, or none when C is
+                             marked as having no wiki (a homebrew world)
+   3. the machine default    RAG_WIKI_BASE_URL, when C sets no wiki of its own
+```
+
+The rules wiki has the same override without notes (`field_rules_wiki_url`,
+else `RAG_RULES_BASE_URL`). `src/ai/campaign_world.py` reads a campaign's world
+(`campaignWorld`) and returns a `RAGSystem` for its wikis, built once per pair
+of wikis; the rules helpers, the sidecar's rules routes (optional `campaign`),
+`/lore/lookup` and the hand-off `lore --campaign` all go through it. The page
+cache is keyed by the full page URL, so wikis never share entries, and
+semantic lore from Milvus is filtered to the campaign's wiki. The console edits
+all of it on `stories/world` (Campaign World & Lore).
 
 All Drupal access is GraphQL. JSON:API is disabled server-side
 (`jsonapi_extras.settings` sets `default_disabled: true`, and no

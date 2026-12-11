@@ -34,9 +34,9 @@ Below, `PY` stands for that interpreter.
 
 ## 2. Claim it
 
-Run `PY -m src.handoff claim <id>`. It prints JSON with the job, `targetWords`
-and `prompt`. If it fails, report the error and stop: a job that is already
-processing is being worked elsewhere.
+Run `PY -m src.handoff claim <id>`. It prints JSON with the job, its
+`campaign`, `targetWords` and `prompt`. If it fails, report the error and
+stop: a job that is already processing is being worked elsewhere.
 
 ## 3. Do the work
 
@@ -46,22 +46,28 @@ Write the story the `prompt` asks for, following it exactly: the beats in
 order, the point of view, and the formatting rules. The prompt is the same one
 the local model gets, so do not add a title or anything it does not ask for.
 
-Look setting lore up before describing it. For every named place the prompt
-mentions, run `PY -m src.handoff lore "<place>"`: it prints the wiki page's
-summary and the titles of its sections. Ask for more as needed, as often as
-needed:
+Look setting lore up before describing it. Campaigns play in different
+worlds, so always pass the job's `campaign` from the claim output. For every
+named place the prompt mentions, run
+`PY -m src.handoff lore "<place>" --campaign "<campaign>"`: it prints the
+table's own note on it, if there is one, then the wiki page's summary and the
+titles of its sections. Ask for more as needed, as often as needed:
 
-- `PY -m src.handoff lore "<place>" --query "<words>"` for the sections that
-  match, e.g. a district or a street the story visits;
-- `PY -m src.handoff lore "<a place the page names>"` for nearby places;
+- `... lore "<place>" --campaign "<campaign>" --query "<words>"` for the
+  sections that match, e.g. a district or a street the story visits;
+- `... lore "<a place the page names>" --campaign "<campaign>"` for nearby
+  places;
 - `--all` for the whole page.
 
-Use the districts, landmarks, people in charge and customs the lookups give.
+A `worldNote` is how this table's world differs from the published lore: where
+it and the wiki disagree, the note wins. Use the districts, landmarks, people
+in charge and customs the lookups give.
 Where they say nothing, keep the description general and unnamed rather than
 inventing named places, streets, history or officials. An unnamed tavern
 keeper or a gull on a roof is fine; a named quay is not. A lookup that reports
-no page means the wiki does not cover it: treat it the same way. Only the page
-title reaches the wiki, never campaign content.
+no page means neither the notes nor the wiki cover it, and a world with no wiki
+answers from its notes alone: treat both the same way. Only the page title
+reaches the wiki, never campaign content.
 
 The prompt asks for a `PROPOSED HOOKS:` section after the story, listing the
 plot decisions you made that the beats did not. Include it in the result

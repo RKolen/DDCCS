@@ -200,6 +200,7 @@ export const MENU_DATA: MenuData = {
         },
         { id: 'read', label: 'Read Story File' },
         { id: 'timeline', label: 'Timeline Tracking' },
+        { id: 'world', label: 'Campaign World & Lore' },
       ],
     },
     {
