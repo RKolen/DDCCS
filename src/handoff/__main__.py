@@ -5,6 +5,7 @@ Usage (from the project root, with the project's virtualenv Python)::
     python -m src.handoff list
     python -m src.handoff claim <job id>
     python -m src.handoff complete <job id> --text-file <path> [--message <text>]
+    python -m src.handoff revise <job id> --text-file <path> [--message <text>]
     python -m src.handoff fail <job id> --reason <text>
     python -m src.handoff lore <page> [--campaign <name>] [--query <words> | --all]
 
@@ -31,6 +32,7 @@ from src.handoff.handoff_client import (
     get_job,
     list_waiting,
     prepare_environment,
+    revise_job,
 )
 from src.handoff.lore import lookup_lore
 from src.utils.file_io import read_text_file
@@ -97,12 +99,34 @@ def _cmd_claim(args: argparse.Namespace) -> None:
     })
 
 
+def _read_text(path: str) -> str:
+    """Read the result text an agent wrote to a file.
+
+    Args:
+        path: The file path.
+
+    Returns:
+        The file's text.
+
+    Raises:
+        HandoffError: When the file does not exist.
+    """
+    text = read_text_file(path)
+    if text is None:
+        raise HandoffError(f"No such file: {path}")
+    return text
+
+
 def _cmd_complete(args: argparse.Namespace) -> None:
     """Complete a claimed job with the text in a file."""
-    text = read_text_file(args.text_file)
-    if text is None:
-        raise HandoffError(f"No such file: {args.text_file}")
+    text = _read_text(args.text_file)
     _print(_job_summary(complete_job(args.job_id, text, args.message or "")))
+
+
+def _cmd_revise(args: argparse.Namespace) -> None:
+    """Replace the text of a job in review with the text in a file."""
+    text = _read_text(args.text_file)
+    _print(_job_summary(revise_job(args.job_id, text, args.message or "")))
 
 
 def _cmd_fail(args: argparse.Namespace) -> None:
@@ -140,6 +164,12 @@ def _parser() -> argparse.ArgumentParser:
     complete.add_argument("--text-file", required=True, help="UTF-8 file holding the result text.")
     complete.add_argument("--message", help="Summary for the activity bar.")
     complete.set_defaults(run=_cmd_complete)
+
+    revise = commands.add_parser("revise", help="Rewrite the text of a job in review.")
+    revise.add_argument("job_id")
+    revise.add_argument("--text-file", required=True, help="UTF-8 file holding the revised text.")
+    revise.add_argument("--message", help="Summary for the activity bar.")
+    revise.set_defaults(run=_cmd_revise)
 
     fail = commands.add_parser("fail", help="Fail a claimed job.")
     fail.add_argument("job_id")

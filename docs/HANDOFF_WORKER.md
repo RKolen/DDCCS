@@ -109,6 +109,21 @@ If the work cannot be done - the prompt is unusable, or the user asks to give
 up - run `PY -m src.handoff fail <id> --reason "<why>"` instead. The console
 then offers to retry it on the local models.
 
+## 5. Changes asked for in review
+
+The console can resume a session it started and pass on the operator's notes
+on the result it wrote ("Ask for changes"). The job is then already in review:
+do not claim, complete or fail it. Rewrite the whole result with the changes,
+keeping everything the notes do not mention, write it to the file the
+instruction names, and send it back with:
+
+```text
+PY -m src.handoff revise <id> --text-file <temp file>
+```
+
+The rewrite replaces the text in review. If the notes cannot be followed, say
+why and send nothing back; the console shows the result unchanged.
+
 ## Rules
 
 - Never commit, and never write campaign content into the repository.

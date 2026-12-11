@@ -219,6 +219,54 @@ final class JobQueue {
   }
 
   /**
+   * Replace the text of a finished hand-off job still waiting for review.
+   *
+   * How "Ask for changes" lands: the agent session that wrote the result is
+   * resumed with the operator's notes and sends a rewritten text back here.
+   * Only the text changes; every other result field stays as the job type
+   * stored it, the result stays pending review, and a revision count records
+   * that it was rewritten. A job already saved or discarded is left alone.
+   *
+   * @param string $job_id
+   *   The job id.
+   * @param string $text
+   *   The revised text.
+   * @param string $message
+   *   The summary shown in the activity bar.
+   *
+   * @return array<string, mixed>|null
+   *   The revised job record, or NULL when no hand-off job with that id is
+   *   waiting for review.
+   */
+  public function reviseHandoff(string $job_id, string $text, string $message): ?array {
+    $row = $this->loadRow($job_id);
+    if ($row === NULL || ($row['queue_id'] ?? NULL) !== self::HANDOFF_QUEUE_ID || !$this->awaitsReview($row)) {
+      return NULL;
+    }
+
+    $payload = json_decode((string) ($row['payload'] ?? ''), TRUE);
+    $payload = is_array($payload) ? $payload : [];
+    $result = is_array($payload['result'] ?? NULL) ? $payload['result'] : [];
+    $revisions = is_int($result['revisions'] ?? NULL) ? $result['revisions'] : 0;
+    $result['text'] = $text;
+    $result['revisions'] = $revisions + 1;
+    $payload['result'] = $result;
+
+    $this->database->update(self::TABLE)
+      ->fields([
+        'payload' => (string) json_encode($payload),
+        'processed' => $this->time->getRequestTime(),
+        'message' => $message,
+      ])
+      ->condition('queue_id', self::HANDOFF_QUEUE_ID)
+      ->condition('job_id', $job_id)
+      ->condition('state', Job::STATE_SUCCESS)
+      ->execute();
+
+    return $this->load($job_id);
+  }
+
+  /**
    * Fail a claimed hand-off job, with the reason shown in the activity bar.
    *
    * @param string $job_id

@@ -608,6 +608,7 @@ so far, the `/ddccs-inbox` skill points at that guide):
 python -m src.handoff list                    # open hand-off jobs
 python -m src.handoff claim <id>              # claim; prints the prompt as JSON
 python -m src.handoff complete <id> --text-file <path> [--message <text>]
+python -m src.handoff revise <id> --text-file <path> [--message <text>]   # rewrite in review
 python -m src.handoff fail <id> --reason <text>
 python -m src.handoff lore <page> [--campaign <name>] [--query <words> | --all]   # setting lore
 ```
@@ -621,6 +622,12 @@ matched against the cached sections locally. Without options it prints the
 page summary and its section titles, so an agent can look up a city, then the
 districts and nearby places it names, before writing about them instead of
 inventing them.
+
+`revise` is for "Ask for changes" in the console's review: the session that
+wrote a result is resumed with the operator's notes and sends the rewrite back
+with it. Only a hand-off result still waiting for review can be revised; the
+text is replaced, every other result field is kept, and the result stays in
+review.
 
 `claim` builds the prompt before claiming, so an unreachable console leaves the
 job queued rather than claimed and stranded. The prompt comes from the

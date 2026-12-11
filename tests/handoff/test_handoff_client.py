@@ -172,6 +172,33 @@ def test_complete_job_stores_the_job_types_result_shape() -> None:
     print("  [OK] campaignId, storyNumber and text stored")
 
 
+def test_revise_job_sends_only_the_text() -> None:
+    """A revision replaces the text; Drupal keeps the other result fields."""
+    print("\n[TEST] revise_job - text sent, no prompt rebuilt")
+    with patch(_POST) as post, \
+            patch(_MUTATE, return_value={"reviseHandoffJob": _record(state="success")}) as mutate:
+        job = client.revise_job("7", "  Frodo Baggins slept late.  ")
+    post.assert_not_called()
+    operation, variables = mutate.call_args.args
+    assert "reviseHandoffJob" in operation
+    assert variables["text"] == "Frodo Baggins slept late."
+    assert variables["message"].startswith("Revised by the agent")
+    assert job.state == "success"
+    print("  [OK] Only the text and a summary sent")
+
+
+def test_cli_revise_refuses_blank_text() -> None:
+    """A blank revision file is an error, and Drupal is never called."""
+    print("\n[TEST] cli revise - blank text refused")
+    with patch("src.handoff.__main__.prepare_environment"), \
+            patch("src.handoff.__main__.read_text_file", return_value="\n  \n"), \
+            patch(_MUTATE) as mutate:
+        code = cli.main(["revise", "7", "--text-file", "revised.md"])
+    assert code == 1
+    mutate.assert_not_called()
+    print("  [OK] Exit 1, nothing sent")
+
+
 def test_fail_job_requires_a_reason() -> None:
     """A failure without a reason would leave the activity bar unexplained."""
     print("\n[TEST] fail_job - reason required")
@@ -210,6 +237,8 @@ def run_all_tests() -> None:
     test_fetch_prompt_reports_console_error()
     test_complete_job_refuses_empty_text()
     test_complete_job_stores_the_job_types_result_shape()
+    test_revise_job_sends_only_the_text()
+    test_cli_revise_refuses_blank_text()
     test_fail_job_requires_a_reason()
     test_cli_claim_builds_the_prompt_before_claiming()
     print("\n[PASS] All hand-off client tests passed.")

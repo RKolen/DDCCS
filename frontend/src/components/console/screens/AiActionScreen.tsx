@@ -23,9 +23,10 @@ import {
 import { storyAwaitsReview } from '../../layout/ActivityContext';
 import type { AiJob, JobState } from '../../../utils/aiJobs';
 import {
-  AGENT_NAME, HANDOFF_CAN_OPEN, HANDOFF_CAN_RUN, handoffCommand, openHandoff, readRunner,
-  startHandoffRun, useHandoffRunProgress, useRunner,
+  AGENT_NAME, HANDOFF_CAN_OPEN, HANDOFF_CAN_RUN, fetchHandoffRun, handoffCommand, openHandoff,
+  readRunner, startHandoffRun, useHandoffRunProgress, useRunner,
 } from '../../../utils/handoff';
+import type { HandoffRunEvent } from '../../../utils/handoff';
 import { npcsNamedIn } from '../../../utils/npcMentions';
 import { splitStoryHooks } from '../../../utils/storyHooks';
 import { refreshAndReload } from '../../../utils/refreshContent';
@@ -526,6 +527,26 @@ interface AiRunState {
   reset: () => void;
   /** Throw the result away; a queued result is marked discarded. */
   discard: () => void;
+  /**
+   * Whether the session that wrote the result in review can be asked for
+   * changes: a hand-off result, hidden runs set up here, and its session known.
+   */
+  canRevise: boolean;
+  /** The change request in flight, or null. */
+  revision: RevisionState | null;
+  /** Resume the result's session and ask it for these changes. */
+  requestChanges: (notes: string) => void;
+}
+
+/** An "Ask for changes" request on a result in review. */
+interface RevisionState {
+  /** Counts requests, so each one follows its own run. */
+  round: number;
+  /** starting: asking the server; running: the session works; failed: see error. */
+  phase: 'starting' | 'running' | 'failed';
+  error: string | null;
+  /** What the resumed session has done so far. */
+  events: HandoffRunEvent[];
 }
 
 /** One hidden session the console is about to start, for the popup. */
@@ -542,6 +563,10 @@ interface ResultJob {
   id: string;
   campaignId: string | null;
   storyNumber: number | null;
+  /** True when an agent session wrote it (a hand-off job). */
+  agent: boolean;
+  /** How many times the agent has rewritten it on request. */
+  revisions: number;
 }
 
 /** What one story run asks for, the same whichever runner writes it. */
@@ -685,7 +710,9 @@ function useAiRun(
       setPhase('setup');
       return;
     }
-    const result = jobResult<{ text?: string; campaignId?: string; storyNumber?: number }>(job);
+    const result = jobResult<{
+      text?: string; campaignId?: string; storyNumber?: number; revisions?: number;
+    }>(job);
     const text = result?.text?.trim() ?? '';
     if (text === '') {
       setErrorMsg(`${AGENT_NAME} finished the job but returned no story text.`);
@@ -696,6 +723,8 @@ function useAiRun(
       id: job.id,
       campaignId: result?.campaignId ?? null,
       storyNumber: typeof result?.storyNumber === 'number' ? result.storyNumber : null,
+      agent: job.runner === 'agent',
+      revisions: typeof result?.revisions === 'number' ? result.revisions : 0,
     });
     setStreamed(text);
     setTokens(Math.floor(text.length / 4.5));
@@ -726,6 +755,7 @@ function useAiRun(
     stopTimer();
     setHandoffId(null);
     setResultJob(null);
+    setRevision(null);
     // A story needs beats; without them a hand-off queues a job no agent can
     // work and a local run writes something from nothing.
     if (isReal && !storyBeats(formValuesRef.current).trim()) {
@@ -918,10 +948,76 @@ function useAiRun(
     stopTimer();
     setHandoffId(null);
     setResultJob(null);
+    setRevision(null);
     setPhase('setup');
     setStreamed('');
     setErrorMsg(null);
   }, []);
+
+  // "Ask for changes": a hand-off result can go back to the session that
+  // wrote it, which remembers the job and its own text. The run folder holds
+  // the session id, so it is only offered when this machine has it.
+  const [resumable, setResumable] = React.useState(false);
+  const [revision, setRevision] = React.useState<RevisionState | null>(null);
+  const resultJobId = resultJob?.agent === true ? resultJob.id : null;
+  React.useEffect(() => {
+    setResumable(false);
+    if (resultJobId === null || !HANDOFF_CAN_RUN) return undefined;
+    let alive = true;
+    void fetchHandoffRun(resultJobId).then((run) => {
+      if (alive) setResumable(run?.resumable === true);
+    });
+    return () => { alive = false; };
+  }, [resultJobId]);
+
+  const requestChanges = React.useCallback((notes: string): void => {
+    if (resultJob === null || notes.trim() === '') return;
+    const round = (revision?.round ?? 0) + 1;
+    setRevision({ round, phase: 'starting', error: null, events: [] });
+    startHandoffRun(resultJob.id, notes.trim()).then(
+      () => { setRevision(r => (r?.round === round ? { ...r, phase: 'running' } : r)); },
+      (err: unknown) => {
+        const error = err instanceof Error ? err.message : String(err);
+        setRevision(r => (r?.round === round ? { ...r, phase: 'failed', error } : r));
+      },
+    );
+  }, [resultJob, revision]);
+
+  // Follow the resumed session only once the server has started it, so the
+  // previous run's finished files are never mistaken for this one's end.
+  const revisionProgress = useHandoffRunProgress(
+    revision?.phase === 'running' && resultJob !== null ? resultJob.id : null,
+    revision?.round ?? 0,
+  );
+  React.useEffect(() => {
+    if (revisionProgress === null || revision?.phase !== 'running' || resultJob === null) return undefined;
+    const round = revision.round;
+    if (revisionProgress.running || !revisionProgress.started) {
+      setRevision(r => (r?.round === round ? { ...r, events: revisionProgress.events } : r));
+      return undefined;
+    }
+    // The session ended: the job holds the rewrite if it sent one back.
+    let alive = true;
+    const before = resultJob.revisions;
+    void fetchJob(resultJob.id).then((job) => {
+      if (!alive) return;
+      const revised = job !== null && storyAwaitsReview(job)
+        && (jobResult<{ revisions?: number }>(job)?.revisions ?? 0) > before;
+      if (revised) {
+        setRevision(null);
+        onHandoffFinish(job);
+        return;
+      }
+      const problem = [...revisionProgress.events].reverse().find(e => e.problem);
+      setRevision(r => (r?.round === round ? {
+        ...r,
+        phase: 'failed',
+        events: revisionProgress.events,
+        error: problem?.text ?? `${AGENT_NAME}'s session ended without sending a revision back.`,
+      } : r));
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [revisionProgress, revision?.phase, revision?.round, resultJob, onHandoffFinish]);
 
   // Discarding a queued result marks it discarded, so the activity bar stops
   // offering it. Best effort: the screen clears either way.
@@ -964,6 +1060,7 @@ function useAiRun(
     phase, streamed, progress, elapsed, tokens, tokensPerSec, events, errorMsg,
     handoff, handsOff, resultJob, confirm, start, requestStart, confirmStart, cancelConfirm,
     cancel, reset, discard,
+    canRevise: resumable && phase === 'done', revision, requestChanges,
   };
 }
 
@@ -979,6 +1076,86 @@ function runStatusLabel(run: AiRunState): string {
   }
   if (run.phase === 'running') return 'Streaming';
   return run.phase === 'done' ? 'Complete' : 'Ready';
+}
+
+/* ─────────────────────────────────────────────────────────────
+   AskForChanges — send a hand-off result back to its session
+───────────────────────────────────────────────────────────── */
+
+/** The longest change request; the run route refuses more. */
+const MAX_CHANGE_NOTES = 2000;
+
+interface AskForChangesProps {
+  run: AiRunState;
+}
+
+/**
+ * Under a hand-off result in review: type what to change, and the session
+ * that wrote it rewrites it. The rewrite replaces the text in review, so edits
+ * made in the review box are lost - the hint says so.
+ */
+function AskForChanges({ run }: AskForChangesProps): React.ReactElement | null {
+  const [notes, setNotes] = React.useState('');
+  const revision = run.revision;
+  const busy = revision !== null && revision.phase !== 'failed';
+  const wasBusy = React.useRef(false);
+  React.useEffect(() => {
+    // A finished revision clears the box; a failed one keeps it for a retry.
+    if (wasBusy.current && revision === null) setNotes('');
+    wasBusy.current = busy;
+  }, [busy, revision]);
+
+  if (!run.canRevise && revision === null) return null;
+
+  const send = (): void => { run.requestChanges(notes); };
+  const recent = (revision?.events ?? []).slice(-6);
+
+  return (
+    <div className="ask-changes">
+      <h4>Ask {AGENT_NAME} for changes</h4>
+      {busy ? (
+        <div className="ask-changes-busy">
+          <p><Spinner /> {revision.phase === 'starting'
+            ? `Resuming ${AGENT_NAME}'s session...`
+            : `${AGENT_NAME} is rewriting the story. It replaces the text above when it is done.`}
+          </p>
+          {recent.length > 0 && (
+            <ul className="handoff-progress">
+              {recent.map((event, i) => (
+                <li key={`${String(i)}-${event.text}`} className={event.problem ? 'is-problem' : undefined}>
+                  {event.text}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <>
+          <p className="ai-form-tip">
+            The same session rewrites it, remembering the prompt and what it wrote. The
+            rewrite replaces the text above, including any edits made here; nothing is saved
+            until you accept it.
+          </p>
+          <textarea
+            className="ask-changes-notes"
+            rows={3}
+            maxLength={MAX_CHANGE_NOTES}
+            value={notes}
+            placeholder="e.g. Give Gandalf more to say at the gate, and end on the ride to Rivendell."
+            onChange={(e) => { setNotes(e.target.value); }}
+          />
+          {revision?.phase === 'failed' && revision.error !== null && (
+            <p className="fgu-import-error">{revision.error}</p>
+          )}
+          <div className="ask-changes-foot">
+            <button type="button" className="ghost-btn" onClick={send} disabled={notes.trim() === ''}>
+              <Icon name="sparkle" size={11} /> Ask for changes
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -1707,6 +1884,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
     typeof ctx.reviewJobId === 'string' ? ctx.reviewJobId : null,
   );
   const review = useHookReview(run.phase === 'done' ? run.streamed : '');
+  const revising = run.revision !== null && run.revision.phase !== 'failed';
 
   React.useEffect(() => {
     if (STORY_ACTIONS.has(actionId) && activeCampaignName) {
@@ -1967,6 +2145,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
               <>
                 <AiStreamBody text={review.story} caret={false} />
                 <HookReview review={review} />
+                <AskForChanges run={run} />
               </>
             ) : (
               <AiStreamBody text={run.streamed} caret />
@@ -1989,7 +2168,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
               </div>
               <div className="ai-result-foot-right">
                 <button type="button" className="ghost-btn" onClick={run.discard}>Discard</button>
-                <button type="button" className="ghost-btn" onClick={run.requestStart}>
+                <button type="button" className="ghost-btn" onClick={run.requestStart} disabled={revising}>
                   <Icon name="sparkle" size={11} /> Regenerate
                 </button>
                 {preset.target !== null && (
@@ -1997,7 +2176,7 @@ function AiActionWorkbench({ actionId, ctx, setCtx, entry }: ActionScreenProps):
                     type="button"
                     className="ai-accept-btn"
                     onClick={() => { void onAccept(); }}
-                    disabled={accepting || !review.story.trim()}
+                    disabled={accepting || revising || !review.story.trim()}
                   >
                     {accepting ? <Spinner /> : <Icon name="plus" size={11} />}
                     {accepting ? ' Saving…' : ' Accept & save'}
@@ -2047,6 +2226,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
     typeof ctx.reviewJobId === 'string' ? ctx.reviewJobId : null,
   );
   const review = useHookReview(run.phase === 'done' ? run.streamed : '');
+  const revising = run.revision !== null && run.revision.phase !== 'failed';
 
   React.useEffect(() => {
     if (STORY_ACTIONS.has(actionId) && activeCampaignName) {
@@ -2344,6 +2524,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
               <div className="forge-artifact-body">
                 <AiStreamBody text={review.story} caret={false} />
                 <HookReview review={review} />
+                <AskForChanges run={run} />
               </div>
               <div className="ai-result-foot">
                 <div className="ai-result-foot-left">
@@ -2360,7 +2541,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
                 </div>
                 <div className="ai-result-foot-right">
                   <button type="button" className="ghost-btn" onClick={run.discard}>Discard</button>
-                  <button type="button" className="ghost-btn" onClick={run.requestStart}>
+                  <button type="button" className="ghost-btn" onClick={run.requestStart} disabled={revising}>
                     <Icon name="sparkle" size={11} /> Regenerate
                   </button>
                   {preset.target !== null && (
@@ -2368,7 +2549,7 @@ function AiActionForge({ actionId, ctx, setCtx, entry }: ActionScreenProps): Rea
                       type="button"
                       className="ai-accept-btn"
                       onClick={() => { void onAccept(); }}
-                      disabled={accepting || !review.story.trim()}
+                      disabled={accepting || revising || !review.story.trim()}
                     >
                       {accepting ? <Spinner /> : <Icon name="plus" size={11} />}
                       {accepting ? ' Saving…' : ' Accept & save'}

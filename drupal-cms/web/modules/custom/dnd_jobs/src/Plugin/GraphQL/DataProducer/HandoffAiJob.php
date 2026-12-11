@@ -20,8 +20,9 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
  * operator's machine (tested with Claude Code) takes the processor's place:
  * it claims the job,
  * does the work, and writes the result back here, where a local job type would
- * have stored it. One producer serves all three mutations; the schema passes
- * which operation it is.
+ * have stored it. When the operator asks for changes in review, the same
+ * session rewrites the text and revises the job. One producer serves all four
+ * mutations; the schema passes which operation it is.
  */
 #[DataProducer(
   id: "handoff_ai_job",
@@ -34,7 +35,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
   consumes: [
     "operation" => new ContextDefinition(
       data_type: "string",
-      label: new TranslatableMarkup("claim, complete or fail"),
+      label: new TranslatableMarkup("claim, complete, revise or fail"),
     ),
     "id" => new ContextDefinition(
       data_type: "string",
@@ -42,7 +43,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
     ),
     "result" => new ContextDefinition(
       data_type: "string",
-      label: new TranslatableMarkup("JSON-encoded result object"),
+      label: new TranslatableMarkup("JSON-encoded result object, or the revised text"),
       required: FALSE,
     ),
     "message" => new ContextDefinition(
@@ -58,6 +59,11 @@ final class HandoffAiJob extends DataProducerPluginBase implements ContainerFact
    * The summary shown when the agent completes a job without giving one.
    */
   private const DEFAULT_MESSAGE = 'Completed by the agent.';
+
+  /**
+   * The summary shown when the agent revises a job without giving one.
+   */
+  private const REVISED_MESSAGE = 'Revised by the agent.';
 
   /**
    * The AI job queue.
@@ -94,13 +100,14 @@ final class HandoffAiJob extends DataProducerPluginBase implements ContainerFact
    * Run the hand-off operation.
    *
    * @param string $operation
-   *   One of "claim", "complete" or "fail".
+   *   One of "claim", "complete", "revise" or "fail".
    * @param string $id
    *   The job id.
    * @param string|null $result
-   *   The JSON-encoded result object, for "complete".
+   *   The JSON-encoded result object for "complete", or the rewritten text
+   *   for "revise".
    * @param string|null $message
-   *   The success summary for "complete", or the reason for "fail".
+   *   The summary for "complete" and "revise", or the reason for "fail".
    *
    * @return array<string, mixed>
    *   The job record after the operation.
@@ -115,6 +122,11 @@ final class HandoffAiJob extends DataProducerPluginBase implements ContainerFact
 
     $job = match ($operation) {
       'claim' => $this->jobQueue->claimHandoff($id),
+      'revise' => $this->jobQueue->reviseHandoff(
+        $id,
+        $this->requireText($result),
+        $message === '' ? self::REVISED_MESSAGE : $message,
+      ),
       'complete' => $this->jobQueue->completeHandoff(
         $id,
         $this->decodeResult($result),
@@ -150,6 +162,27 @@ final class HandoffAiJob extends DataProducerPluginBase implements ContainerFact
     }
 
     return $decoded;
+  }
+
+  /**
+   * Require the rewritten text for a revision.
+   *
+   * @param string|null $text
+   *   The revised text.
+   *
+   * @return string
+   *   The trimmed text.
+   *
+   * @throws \GraphQL\Error\UserError
+   *   When the text is empty.
+   */
+  private function requireText(?string $text): string {
+    $text = trim((string) $text);
+    if ($text === '') {
+      throw new UserError('A revised hand-off needs the rewritten text.');
+    }
+
+    return $text;
   }
 
   /**
@@ -190,6 +223,12 @@ final class HandoffAiJob extends DataProducerPluginBase implements ContainerFact
     }
     if (($job['runner'] ?? NULL) !== JobQueue::RUNNER_AGENT) {
       return sprintf('Job %s is not a hand-off job; it runs on the local queue.', $id);
+    }
+    if ($operation === 'revise') {
+      return sprintf(
+        'Job %s is not waiting for review; only a finished hand-off result that has not been saved or discarded can be revised.',
+        $id,
+      );
     }
     $expected = $operation === 'claim' ? 'queued' : 'processing (claimed)';
 

@@ -455,7 +455,7 @@ Per-action user writes go through custom GraphQL mutations called from
 | `setCharacterImage` | `frontend/src/api/set-portrait-media.ts` (pick an existing media) |
 | `enqueueAiJob` | `frontend/src/api/enqueue-job.ts` (queue a heavy AI job, for the local or agent runner) |
 | `resolveAiJob` | `frontend/src/api/resolve-job.ts` (accept or discard a finished job's result) |
-| `claimHandoffJob`, `completeHandoffJob`, `failHandoffJob` | `src/handoff/handoff_client.py` (an agent working a hand-off job) |
+| `claimHandoffJob`, `completeHandoffJob`, `reviseHandoffJob`, `failHandoffJob` | `src/handoff/handoff_client.py` (an agent working a hand-off job) |
 
 `createNpcStub` is its deliberate opposite: `createCharacter` always creates a
 PC (`field_character_type = TRUE` is hardcoded) from a full derived sheet,
@@ -597,7 +597,7 @@ job types, the queue config, and the GraphQL surface the console polls.
 | ----- | ----- |
 | Queues | `advancedqueue.advancedqueue_queue.dnd_ai` (local runner) - `processor: daemon`, `lease_time: 2400`, `stop_when_empty: false`; `advancedqueue.advancedqueue_queue.dnd_handoff` (agent runner) - `processor: daemon`, `lease_time: 14400`, processed by nothing in Drupal |
 | Job types | `dnd_portrait`, `dnd_arc_analysis`, `dnd_arc_relations`, `dnd_arc_backfill`, `dnd_story_generation`, `dnd_session_summary`, `dnd_story_events`, `dnd_story_illustration` (`src/Plugin/AdvancedQueue/JobType/`) |
-| Mutations | `enqueueAiJob(type, payload, label, runner)`, `resolveAiJob(id, decision)`, `requeueAiJob(id, runner)`, `clearAiJobs(states)`, `claimHandoffJob(id)`, `completeHandoffJob(id, result, message)`, `failHandoffJob(id, reason)` |
+| Mutations | `enqueueAiJob(type, payload, label, runner)`, `resolveAiJob(id, decision)`, `requeueAiJob(id, runner)`, `clearAiJobs(states)`, `claimHandoffJob(id)`, `completeHandoffJob(id, result, message)`, `reviseHandoffJob(id, text, message)`, `failHandoffJob(id, reason)` |
 | Queries | `aiJob(id)`, `aiJobs(states, limit)` - resolved with `mergeCacheMaxAge(0)`, since job state changes outside any cache tag. `AiJob.runner` is `local` or `agent`; `AiJob.request` is the payload as enqueued (no label, no result) |
 | Services | `dnd_jobs.job_queue` (enqueue/read/update/requeue/clear, plus claim/complete/fail for hand-offs), `dnd_jobs.job_review` (accept/discard), `dnd_jobs.sidecar_client`, `dnd_jobs.console_client` |
 | Cron | `dnd_jobs_cron()` - recovers jobs orphaned by a dead worker |
@@ -656,7 +656,7 @@ hand-off is retried on the local models.
 Nothing in Drupal processes `dnd_handoff`. Its processor is `daemon`, Advanced
 Queue's cron only runs `cron` queues, and the host loop names `dnd_ai` only, so
 a hand-off job never reaches its PHP job type. An agent CLI on the operator's
-machine (tested with Claude Code) takes the processor's place through three
+machine (tested with Claude Code) takes the processor's place through these
 mutations, each conditional on the row's state so two sessions cannot both act
 on one job:
 
@@ -666,6 +666,10 @@ on one job:
   the job type's own result shape) where `storeResult()` would, and sets
   `success`. Only a claimed job can be completed.
 - `failHandoffJob(id, reason)` - sets `failure` with the reason.
+- `reviseHandoffJob(id, text, message)` - "Ask for changes": replaces
+  `result.text` of a `success` hand-off job whose result is still
+  `review: pending`, keeps every other result field, and counts the rewrite in
+  `result.revisions`. A saved or discarded result cannot be revised.
 
 `AiJob.request` carries the payload out of Drupal, because a hand-off job is
 worked outside it. Stall recovery (below) sweeps `dnd_ai` only: a hand-off is

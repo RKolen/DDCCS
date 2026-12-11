@@ -299,7 +299,7 @@ Drupal credentials.
 | `list-character-voices.ts` | GET | Drupal (`nodeCharacters`) | Page through every character's voice id / pitch / speed (cursor loop past the graphql_compose 100-cap); used when the story Narrate button starts |
 | `update-voice.ts` | POST | Drupal (`updateCharacter`) | Save a character's voice id / pitch / speed (consultation voice mini-wizard) |
 | `spotlight.ts` | POST | Sidecar (`localhost:$SIDECAR_PORT`) | Spotlight scores for a party |
-| `handoff-run.ts` | POST / GET | Local agent CLI (`utils/agentRun.ts`) | POST `{ jobId }` starts one hidden agent session on a queued hand-off job (only after the operator agreed in the console's popup); GET `?id=` returns its progress `{ started, running, exitCode, events }`; GET with no id returns `{ available }`. Only a job id crosses the route, never a prompt or command |
+| `handoff-run.ts` | POST / GET | Local agent CLI (`utils/agentRun.ts`) | POST `{ jobId }` starts one hidden agent session on a queued hand-off job (only after the operator agreed in the console's popup); POST `{ jobId, notes }` resumes the session that wrote a result in review and asks it for those changes (notes: 1-2000 characters); GET `?id=` returns its progress `{ started, running, exitCode, events, resumable }`; GET with no id returns `{ available }`. Only a job id and the notes cross the route, never a command |
 | `campaign-world.ts` | POST | Drupal (`campaignWorld`, `updateCampaignWorld`, `saveWorldNote`, `clearWorldNote`) + Sidecar (`/lore/lookup`) | A campaign's world, for the Campaign World & Lore screen: `read` (its lore and rules wiki, "no wiki" flag and world notes, plus the `.env` defaults an empty field falls back to), `settings`, `save-note`, `clear-note`, and `lookup` (what the world says about a page: the note, then the wiki) |
 | `fgu-import.ts` | POST | Sidecar (`/fgu/sessions`, `/fgu/beat-sheet`) | "Import from FGU": `{ action: 'sessions', campaign }` lists the campaign's FGU sessions; `{ action: 'beat-sheet', campaign, date, fight?, party? }` returns one session's or fight's beat sheet (never whispers) |
 | `generate-portrait.ts` | POST | Sidecar (`/character/portrait`) + Drupal (`setCharacterPortrait`) | Generate a character portrait with local ComfyUI (long, timeout-free call), then persist it onto the character's `field_image`; returns the new `imageUrl`. Accepts an explicit `positive` / `negative` prompt (blank falls back to the profile-built prompt and the standard negative), and an optional `referenceImageUrl` / `identityWeight` that keeps the character's likeness across a regeneration (IPAdapter); the response's `usedReference` says whether that was actually applied. Requires `COMFYUI_ENABLED=true` on the sidecar (503 otherwise) |
@@ -560,6 +560,14 @@ which stores them in the story's `field_story_hooks`, one value per hook.
 4. The agent completes the job; the screen's poll drops the text into the
    same result view a local stream fills, so review and **Accept & save** work
    exactly as before.
+5. **Ask for changes**, under the hooks, appears when the result came from a
+   hidden session this machine still has the id of (kept as
+   `job-<id>.session` in the run folder). The notes go to
+   `POST /api/handoff-run { jobId, notes }`, which resumes that session
+   (`--resume`), so it remembers the prompt and its own text. It rewrites the
+   story and sends it back with `src.handoff revise`; when the session ends
+   the screen re-reads the job and replaces the text in review (edits made in
+   the review box are lost). Accept and Regenerate wait while it runs.
 
 Without `AGENT_CLI`, the console falls back to opening the agent's link when
 one is set (for Claude Code: VS Code, with the command typed in, nothing

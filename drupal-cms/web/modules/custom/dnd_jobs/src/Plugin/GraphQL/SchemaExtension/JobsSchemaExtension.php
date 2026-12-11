@@ -72,8 +72,9 @@ class JobsSchemaExtension extends SdlSchemaExtensionPluginBase {
         ->map('runner', $builder->fromArgument('runner')),
     );
 
-    // The three hand-off mutations share one producer; the operation is fixed
-    // per field, and "fail" passes its reason through the message slot.
+    // The four hand-off mutations share one producer; the operation is fixed
+    // per field, "fail" passes its reason through the message slot, and
+    // "revise" its text through the result slot.
     $registry->addFieldResolver(
       'Mutation',
       'claimHandoffJob',
@@ -89,6 +90,16 @@ class JobsSchemaExtension extends SdlSchemaExtensionPluginBase {
         ->map('operation', $builder->fromValue('complete'))
         ->map('id', $builder->fromArgument('id'))
         ->map('result', $builder->fromArgument('result'))
+        ->map('message', $builder->fromArgument('message')),
+    );
+
+    $registry->addFieldResolver(
+      'Mutation',
+      'reviseHandoffJob',
+      $builder->produce('handoff_ai_job')
+        ->map('operation', $builder->fromValue('revise'))
+        ->map('id', $builder->fromArgument('id'))
+        ->map('result', $builder->fromArgument('text'))
         ->map('message', $builder->fromArgument('message')),
     );
 

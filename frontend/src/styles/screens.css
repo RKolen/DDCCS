@@ -310,6 +310,27 @@
 }
 .hook-review input { margin-top: 3px; flex-shrink: 0; accent-color: var(--brass); }
 
+/* Ask a hand-off result's session for changes, under the hooks. */
+.ask-changes {
+  margin-top: 18px;
+  padding: 12px 14px;
+  background: var(--canvas-soft);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+}
+.ask-changes h4 { margin: 0 0 4px; }
+.ask-changes .ai-form-tip { margin: 0 0 8px; }
+.ask-changes-notes {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  padding: 6px 8px;
+}
+.ask-changes-foot { display: flex; justify-content: flex-end; margin-top: 8px; }
+.ask-changes-busy p { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+.ask-changes-busy .handoff-progress { margin: 0; max-width: none; }
+
 /* Campaign world: wikis, world notes and a test lookup. */
 .screen-world { display: flex; flex-direction: column; gap: 18px; }
 .world-section {

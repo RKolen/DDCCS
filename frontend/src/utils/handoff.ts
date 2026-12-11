@@ -67,23 +67,43 @@ export interface HandoffRunProgress {
   running: boolean;
   exitCode: number | null;
   events: HandoffRunEvent[];
+  /** Whether the session that worked the job can be resumed for changes. */
+  resumable: boolean;
 }
 
 /**
- * Start a hidden session on a queued hand-off job.
+ * Start a hidden session on a queued hand-off job, or, with notes, resume
+ * the session that wrote a result in review and ask it for those changes.
  *
  * @param jobId The hand-off job id.
- * @throws When the server refuses (no agent configured, one already going).
+ * @param notes What to change in the result; omit for a first run.
+ * @throws When the server refuses (no agent configured, one already going,
+ *   no session to resume).
  */
-export async function startHandoffRun(jobId: string): Promise<void> {
+export async function startHandoffRun(jobId: string, notes?: string): Promise<void> {
   const res = await fetch('/api/handoff-run', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jobId }),
+    body: JSON.stringify(notes === undefined ? { jobId } : { jobId, notes }),
   });
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(data.error ?? `Could not start the session (${res.status})`);
+  }
+}
+
+/**
+ * Read a job's hidden-session progress once.
+ *
+ * @param jobId The hand-off job id.
+ * @returns The progress, or null when it could not be read.
+ */
+export async function fetchHandoffRun(jobId: string): Promise<HandoffRunProgress | null> {
+  try {
+    const res = await fetch(`/api/handoff-run?id=${encodeURIComponent(jobId)}`);
+    return res.ok ? (await res.json()) as HandoffRunProgress : null;
+  } catch {
+    return null;
   }
 }
 
@@ -94,9 +114,11 @@ const RUN_POLL_MS = 3000;
  * Follow a hidden session's progress while it runs.
  *
  * @param jobId The job to follow, or null for none.
+ * @param round Bump to follow a new run on the same job (a revision); the
+ *   poll otherwise stops for good once a run has ended.
  * @returns The latest progress, or null before the first read.
  */
-export function useHandoffRunProgress(jobId: string | null): HandoffRunProgress | null {
+export function useHandoffRunProgress(jobId: string | null, round = 0): HandoffRunProgress | null {
   const [progress, setProgress] = React.useState<HandoffRunProgress | null>(null);
   React.useEffect(() => {
     if (!jobId || !HANDOFF_CAN_RUN) return undefined;
@@ -120,7 +142,7 @@ export function useHandoffRunProgress(jobId: string | null): HandoffRunProgress 
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
     };
-  }, [jobId]);
+  }, [jobId, round]);
   return progress;
 }
 

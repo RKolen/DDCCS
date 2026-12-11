@@ -8,6 +8,8 @@ processes. An agent CLI (tested with Claude Code) takes the processor's place:
    console's own helper, so a hand-off result and a local one cannot drift.
 3. ``complete_job`` / ``fail_job`` - write the outcome back, where the job
    type's own processor would have stored it.
+4. ``revise_job`` - replace the text of a result still in review, when the
+   operator asks the same session for changes.
 
 Every call raises on failure rather than degrading: the agent acts on what
 these return, so a silent empty result would be worse than an error.
@@ -289,6 +291,37 @@ def complete_job(job_id: str, text: str, message: str = "") -> HandoffJob:
     )
     variables = {"id": job_id, "result": json.dumps(result), "message": summary}
     return _to_job(_run(mutation, "completeHandoffJob", variables))
+
+
+def revise_job(job_id: str, text: str, message: str = "") -> HandoffJob:
+    """Replace the text of a finished hand-off result still waiting for review.
+
+    How "Ask for changes" lands: the session that wrote the result rewrites
+    it from the operator's notes. Drupal keeps every other result field and
+    leaves the result pending review.
+
+    Args:
+        job_id: The job id.
+        text: The rewritten text.
+        message: The summary for the activity bar.
+
+    Returns:
+        The revised job.
+
+    Raises:
+        HandoffError: When the text is empty or the job is not in review.
+    """
+    text = text.strip()
+    if not text:
+        raise HandoffError("Refusing to revise a hand-off with empty text.")
+    summary = message.strip() or f"Revised by the agent ({len(text)} characters)."
+    mutation = (
+        "mutation($id: String!, $text: String!, $message: String) "
+        "{ reviseHandoffJob(id: $id, text: $text, message: $message) "
+        f"{{ {_JOB_FIELDS} }} }}"
+    )
+    variables = {"id": job_id, "text": text, "message": summary}
+    return _to_job(_run(mutation, "reviseHandoffJob", variables))
 
 
 def fail_job(job_id: str, reason: str) -> HandoffJob:

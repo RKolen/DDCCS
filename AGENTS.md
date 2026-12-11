@@ -801,6 +801,7 @@ python3 -m src.validation.validate_all
 python3 -m src.handoff list
 python3 -m src.handoff claim <id>
 python3 -m src.handoff complete <id> --text-file <path>
+python3 -m src.handoff revise <id> --text-file <path>
 python3 -m src.handoff fail <id> --reason <text>
 python3 -m src.handoff lore <page> [--campaign <name>] [--query <words> | --all]
 

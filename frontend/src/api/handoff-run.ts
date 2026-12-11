@@ -1,20 +1,27 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { canRunAgent, readAgentRun, startAgentRun } from '../utils/agentRun';
+import { canRunAgent, readAgentRun, startAgentRevision, startAgentRun } from '../utils/agentRun';
 
 /**
  * Start, or follow, a hidden agent session on a hand-off job.
  *
  * POST `{ jobId }` -> `{ started: true }` starts one session on the job (the
  * console calls this only after the operator agreed in its popup).
- * GET `?id=<jobId>` -> `{ started, running, exitCode, events }` reports how
- * it is getting on, rebuilt from the run's files, so it survives a reload.
- * GET with no id -> `{ available }`: whether this machine can run sessions.
+ * POST `{ jobId, notes }` resumes the session that wrote the job's result
+ * and asks it for the changes in `notes` ("Ask for changes" in review).
+ * GET `?id=<jobId>` -> `{ started, running, exitCode, events, resumable }`
+ * reports how it is getting on, rebuilt from the run's files, so it survives
+ * a reload. GET with no id -> `{ available }`: whether this machine can run
+ * sessions.
  *
- * Only a job id crosses this route, never a prompt or a command: what runs
- * is fixed by the configured adapter (see utils/agentRun.ts).
+ * Only a job id and the operator's notes cross this route, never a command:
+ * what runs is fixed by the configured adapter (see utils/agentRun.ts), and
+ * the notes only ever reach the session as text to act on.
  */
 
 const JOB_ID = /^\d{1,10}$/;
+
+/** The longest change request the review box accepts. */
+const MAX_NOTES = 2000;
 
 export default function handler(req: GatsbyFunctionRequest, res: GatsbyFunctionResponse): void {
   if (req.method === 'GET') {
@@ -34,9 +41,15 @@ export default function handler(req: GatsbyFunctionRequest, res: GatsbyFunctionR
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
-  const jobId = String((req.body as { jobId?: unknown } | undefined)?.jobId ?? '');
+  const body = (req.body ?? {}) as { jobId?: unknown; notes?: unknown };
+  const jobId = String(body.jobId ?? '');
   if (!JOB_ID.test(jobId)) {
     res.status(400).json({ error: 'jobId must be a job id' });
+    return;
+  }
+  const notes = typeof body.notes === 'string' ? body.notes.trim() : null;
+  if (body.notes !== undefined && (notes === null || notes === '' || notes.length > MAX_NOTES)) {
+    res.status(400).json({ error: `notes must be text of 1 to ${MAX_NOTES} characters` });
     return;
   }
   if (!canRunAgent()) {
@@ -44,7 +57,11 @@ export default function handler(req: GatsbyFunctionRequest, res: GatsbyFunctionR
     return;
   }
   try {
-    startAgentRun(jobId);
+    if (notes === null) {
+      startAgentRun(jobId);
+    } else {
+      startAgentRevision(jobId, notes);
+    }
   } catch (err) {
     res.status(409).json({ error: err instanceof Error ? err.message : String(err) });
     return;

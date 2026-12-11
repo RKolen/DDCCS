@@ -142,6 +142,20 @@ extend type Mutation {
   ): AiJob
 
   """
+  Replace the text of a finished hand-off result still waiting for review -
+  how "Ask for changes" lands. The other result fields are kept, the result
+  stays pending review, and result.revisions counts the rewrites.
+  """
+  reviseHandoffJob(
+    "The id of the hand-off job in review."
+    id: String!
+    "The rewritten text."
+    text: String!
+    "Summary shown in the activity bar."
+    message: String
+  ): AiJob
+
+  """
   Fail a claimed hand-off job, with the reason shown in the activity bar. The
   job can then be requeued, on either runner.
   """

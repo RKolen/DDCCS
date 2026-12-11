@@ -331,6 +331,12 @@ agent session                      follows docs/HANDOFF_WORKER.md
    |  python -m src.handoff complete <id>   result stored in the job type's own shape
    v
 console poll (+ session progress) -> same review screen -> accept -> Drupal mutation
+   |
+   |  "Ask for changes" (hidden sessions only): api/handoff-run resumes the
+   |    same session with the operator's notes; it writes the rewrite and runs
+   |  python -m src.handoff revise <id>     text replaced, result stays in review
+   v
+review screen reloads the job's text
 ```
 
 Four properties make this safe to have in the codebase:
@@ -338,9 +344,10 @@ Four properties make this safe to have in the codebase:
 - **The operator agrees to every run.** A hidden session starts only after the
   operator's Agree in the console's popup (or, without `AGENT_CLI`, only when
   the operator starts the agent by hand); there is no API key and nothing
-  polls for work in the background. Only a job id crosses `api/handoff-run`,
-  never a prompt or a command, and the session's permissions are fixed by
-  the adapter, so it cannot edit the repository.
+  polls for work in the background. Only a job id (and, for a change request,
+  the operator's notes as text) crosses `api/handoff-run`, never a prompt or a
+  command, and the session's permissions are fixed by the adapter, so it
+  cannot edit the repository.
 - **Off unless switched on.** The switch only exists where
   `GATSBY_AGENT_HANDOFF=true` is set; everywhere else every job is local and
   nothing leaves the machine.
