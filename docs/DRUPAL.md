@@ -123,7 +123,8 @@ Exposure is configured in
 
 **Exposed node bundles:** `character`, `story`, `story_arc`, `item`, `spell`
 (unused; do not query), `monster` (each with `query_load_enabled`,
-`edges_enabled`, `simple_queries`).
+`edges_enabled`, `simple_queries`). `story` also has `routes_enabled`,
+so `route(path:)` can return a `NodeStory`. The other bundles do not, yet.
 
 **Tools (`TermToolProfiency`)** carry `field_tool_category` (list:
 `artisan`/`other`/`gaming_set`/`musical_instrument`), seeded from the rules wiki.

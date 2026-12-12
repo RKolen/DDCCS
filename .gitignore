@@ -228,6 +228,12 @@ frontend/.env.development
 frontend/.env.production
 frontend/.env.test
 
+# Next.js spike. It runs beside frontend/ until the migration's last phase
+# renames it over the Gatsby app.
+frontend-next/node_modules/
+frontend-next/.next/
+frontend-next/tsconfig.tsbuildinfo
+
 # Generated CA bundle: every mkcert dev CA on this machine, so DDEV TLS
 # verification does not depend on which shell generated the certificate.
 .mkcert-ca-bundle.pem

@@ -46,6 +46,7 @@ entity_config:
       enabled: true
       query_load_enabled: true
       edges_enabled: true
+      routes_enabled: true
       simple_queries: '1'
       field_config:
         field_campaign:
