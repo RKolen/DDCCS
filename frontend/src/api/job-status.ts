@@ -30,7 +30,7 @@ interface GraphQlResponse {
   errors?: Array<{ message: string }>;
 }
 
-const JOB_FIELDS = 'id type runner state label message result subjectId stalled created processed';
+const JOB_FIELDS = 'id type runner state label message request result subjectId stalled created processed';
 
 const JOB_QUERY = `query AiJob($id: String!) { aiJob(id: $id) { ${JOB_FIELDS} } }`;
 

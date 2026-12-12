@@ -74,6 +74,66 @@ interface AgentAdapter {
 const PYTHON = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python';
 
 /**
+ * The model id the Cursor CLI accepts.
+ *
+ * Settings use either that id (`grok-4.7-high`) or the bracket form the
+ * editor shows (`grok-4.7[effort=high,fast=false]`). The CLI rejects the
+ * bracket form, so a drawing run would exit before it claimed the job and
+ * the console would wait on it forever.
+ *
+ * @param value The configured model.
+ * @returns The CLI id.
+ */
+export function cursorModelSlug(value: string): string {
+  const match = /^([^[\s]+)\[([^\]]+)]$/.exec(value.trim());
+  if (match === null) return value.trim();
+  const effort = /(?:^|,)effort=([a-z0-9]+)/.exec(match[2])?.[1] ?? '';
+  const fast = /(?:^|,)fast=true(?:$|,)/.test(match[2]);
+  const effortPart = effort === '' || effort === 'none' ? '' : `-${effort}`;
+  return `${match[1]}${effortPart}${fast ? '-fast' : ''}`;
+}
+
+/** The last stderr line worth showing, without the CLI's model catalogue. */
+function problemLine(stderr: string): string {
+  const line = stderr.split('\n').filter(Boolean).slice(-1)[0] ?? '';
+  if (line.startsWith('Cannot use this model:')) {
+    return line.split('. Available models:')[0];
+  }
+  return line.slice(0, 200);
+}
+
+/**
+ * Mark an image job failed when its hidden session died first.
+ *
+ * A session that exits before `claim` leaves the job queued, and the console
+ * waits on that row until something finishes it. Claim, then fail, so the
+ * activity bar shows the reason. A job already finished is left alone.
+ *
+ * @param jobId The hand-off job id.
+ * @param reason Why the session stopped.
+ */
+function abandonUnfinishedImageJob(jobId: string, reason: string): void {
+  const root = path.resolve(process.cwd(), '..');
+  const python = path.join(root, PYTHON);
+  const script = [
+    'from src.handoff.handoff_client import claim_job, fail_job, get_job',
+    'import sys',
+    'job = get_job(sys.argv[1])',
+    'if job.state == "queued":',
+    '    claim_job(sys.argv[1])',
+    '    fail_job(sys.argv[1], sys.argv[2])',
+    'elif job.state == "processing":',
+    '    fail_job(sys.argv[1], sys.argv[2])',
+  ].join('\n');
+  const child = spawn(python, ['-c', script, jobId, reason], {
+    cwd: root,
+    windowsHide: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+}
+
+/**
  * The hand-off CLI, as a session may run it: through Bash only. On Windows
  * Claude Code's PowerShell tool splits `.venv\Scripts\python.exe ...` into
  * several operations, so no PowerShell rule can allow it (tested with three
@@ -197,11 +257,97 @@ const ADAPTERS: Record<string, AgentAdapter> = {
     sessionId: claudeSessionId,
     resumeArgs: sessionId => ['--resume', sessionId],
   },
+  cursor: {
+    command: 'powershell.exe',
+    args: (prompt, _settingsFile, model) => [
+      '-p', prompt,
+      '--output-format', 'stream-json',
+      '--trust',
+      '--force',
+      '--workspace', path.resolve(process.cwd(), '..'),
+      ...(model ? ['--model', model] : []),
+    ],
+    settings: cursorConfig,
+    commandHint: `Run every hand-off command as ${PYTHON} -m src.handoff ...`,
+    parse: parseCursorLine,
+    sessionId: cursorSessionId,
+    resumeArgs: sessionId => ['--resume', sessionId],
+  },
 };
 
 /** The run folder: per machine, outside the repository. */
 export function runDir(): string {
   return path.join(os.tmpdir(), 'ddccs-handoff');
+}
+
+/**
+ * Permissions for one hidden Cursor run.
+ *
+ * `--force` allows the image tool and the hand-off commands. Writes into
+ * the checkout stay denied, and the run reads its own config directory so
+ * this does not change the operator's Cursor settings.
+ *
+ * @param runDirectory The temp folder the run may write in.
+ * @returns The CLI config for that run.
+ */
+function cursorConfig(runDirectory: string): Record<string, unknown> {
+  const projectRoot = path.resolve(process.cwd(), '..').replace(/\\/g, '/');
+  const temp = runDirectory.replace(/\\/g, '/');
+  return {
+    version: 1,
+    approvalMode: 'unrestricted',
+    permissions: {
+      allow: [`Write(${temp}/**)`],
+      deny: [`Write(${projectRoot}/**)`, 'Read(**/.env)', 'Read(**/.env.*)'],
+    },
+  };
+}
+
+interface CursorLine {
+  type?: string;
+  subtype?: string;
+  session_id?: string;
+  is_error?: boolean;
+  result?: string;
+  tool_call?: { shellToolCall?: { args?: { command?: string } } };
+}
+
+/** One stream-json line from the Cursor agent CLI, as progress. */
+function parseCursorLine(line: string): RunEvent[] {
+  let data: CursorLine;
+  try {
+    data = JSON.parse(line) as CursorLine;
+  } catch {
+    return [];
+  }
+  if (data.type === 'result') {
+    const failed = data.is_error === true || data.subtype === 'error';
+    return [failed
+      ? {
+        text: `The session ended with an error: ${(data.result ?? '').slice(0, 200)}`,
+        problem: true,
+      }
+      : { text: 'Session finished' }];
+  }
+  const command = data.tool_call?.shellToolCall?.args?.command ?? '';
+  if (command !== '') {
+    return [describeHandoffCommand(command) ?? { text: 'Ran a command' }];
+  }
+  if (data.type === 'tool_call' && data.subtype === 'started') {
+    return [{ text: 'Working' }];
+  }
+  return [];
+}
+
+/** A session id the Cursor CLI reports, when it is a single token. */
+function cursorSessionId(line: string): string | null {
+  try {
+    const data = JSON.parse(line) as CursorLine;
+    const id = data.session_id ?? '';
+    return /^[A-Za-z0-9_-]{8,128}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The configured adapter, or null when hidden runs are not set up here. */
@@ -291,14 +437,35 @@ function requireAdapter(jobId: string): AgentAdapter {
   return agent;
 }
 
+/** How a hidden Cursor image run is started. Story runs leave this unset. */
+interface ImageLaunch {
+  /** powershell, which runs the Cursor agent script. */
+  executable: string;
+  /** Arguments in front of the agent flags, including the script path. */
+  leadingArgs: string[];
+  /** The model for this job. Empty uses the CLI default. */
+  model: string;
+  /** Env for this process only. */
+  env: Record<string, string>;
+}
+
 /**
  * Spawn one hidden session for a job, with its output in the run's files.
  *
  * Starting clears the previous run's progress files, so the console follows
  * only this one. When it ends, the session id is saved for a later revision
  * and the result file is deleted.
+ *
+ * @param spec Present for an image run, which uses the Cursor CLI and its
+ *   own model. Story runs omit it and keep the Claude CLI.
  */
-function launch(jobId: string, agent: AgentAdapter, prompt: string, extra: string[]): void {
+function launch(
+  jobId: string,
+  agent: AgentAdapter,
+  prompt: string,
+  extra: string[],
+  spec?: ImageLaunch,
+): void {
   const dir = runDir();
   fs.mkdirSync(dir, { recursive: true });
   const settingsFile = path.join(dir, 'agent-settings.json');
@@ -311,11 +478,17 @@ function launch(jobId: string, agent: AgentAdapter, prompt: string, extra: strin
   const err = fs.openSync(jobFile(jobId, 'err.log'), 'a');
   // The project root: Gatsby runs from frontend/.
   const projectRoot = path.resolve(process.cwd(), '..');
-  const executable = process.env.AGENT_CLI_PATH?.trim() || agent.command;
+  const executable = spec?.executable ?? (process.env.AGENT_CLI_PATH?.trim() || agent.command);
+  const model = spec?.model ?? (process.env.AGENT_MODEL?.trim() ?? '');
   const child = spawn(
     executable,
-    [...agent.args(prompt, settingsFile, process.env.AGENT_MODEL?.trim() ?? ''), ...extra],
-    { cwd: projectRoot, windowsHide: true, stdio: ['ignore', out, err] },
+    [...(spec?.leadingArgs ?? []), ...agent.args(prompt, settingsFile, model), ...extra],
+    {
+      cwd: projectRoot,
+      windowsHide: true,
+      stdio: ['ignore', out, err],
+      env: spec === undefined ? process.env : { ...process.env, ...spec.env },
+    },
   );
   live.set(jobId, child.pid ?? -1);
   let finished = false;
@@ -331,6 +504,12 @@ function launch(jobId: string, agent: AgentAdapter, prompt: string, extra: strin
     // The result file holds campaign content and is in Drupal by now; the
     // session may not delete files itself.
     fs.rmSync(jobFile(jobId, 'md'), { force: true });
+    if (spec !== undefined && code !== 0 && code !== null) {
+      const stderr = fs.readFileSync(jobFile(jobId, 'err.log'), 'utf8').trim();
+      const reason = problemLine(stderr)
+        || 'The drawing session ended before it sent a picture back.';
+      abandonUnfinishedImageJob(jobId, reason);
+    }
   };
   child.on('exit', finish);
   child.on('error', (error: Error) => {
@@ -348,6 +527,95 @@ function launch(jobId: string, agent: AgentAdapter, prompt: string, extra: strin
 export function startAgentRun(jobId: string): void {
   const agent = requireAdapter(jobId);
   launch(jobId, agent, runPrompt(jobId, runDir(), agent), []);
+}
+
+/** Which picture step a hidden Cursor run is doing. */
+export type ImageRunRole = 'events' | 'picture';
+
+/**
+ * Whether this machine starts hidden Cursor sessions for portraits and scenes.
+ *
+ * Separate from `AGENT_CLI`, which stays the story agent. The script path
+ * has to exist; a name with no file cannot start a run.
+ */
+export function canRunImageAgent(): boolean {
+  const name = process.env.AGENT_IMAGE_CLI?.trim().toLowerCase() ?? '';
+  const script = process.env.AGENT_IMAGE_CLI_PATH?.trim() ?? '';
+  return name === 'cursor' && script !== '' && fs.existsSync(script);
+}
+
+/**
+ * The instruction for a hidden image run. The brief arrives from `claim`.
+ * The run stays in the DDCCS checkout and does not open an editor.
+ *
+ * @param jobId The hand-off job id.
+ * @param dir The temp folder it may write in.
+ * @returns The prompt.
+ */
+function imageRunPrompt(jobId: string, dir: string): string {
+  const python = path.join(path.resolve(process.cwd(), '..'), PYTHON).replace(/\\/g, '/');
+  return [
+    `Follow docs/HANDOFF_WORKER.md to work DDCCS hand-off job ${jobId}.`,
+    'This is a headless run started from the console. No editor is open',
+    'and there is no one to ask, so finish the job or fail it with a reason.',
+    'Draw one picture and send it. Do not open it and do not draw another.',
+    'Pass the claim prompt to the image tool unchanged.',
+    'Do not describe the people yourself.',
+    `Run every hand-off command as ${python} -m src.handoff ...`,
+    'Do not activate a virtualenv and do not run a bare python.',
+    'Do not investigate the Python install, certificates, or language servers.',
+    `Write files only in ${dir.replace(/\\/g, '/')}. Do not edit the repository.`,
+  ].join(' ');
+}
+
+/**
+ * Start a hidden Cursor session on a portrait, a scene, or finding events.
+ *
+ * The model comes from `AGENT_EVENTS_MODEL` or `AGENT_IMAGE_MODEL`. The
+ * session does not open a window, and its workspace is the DDCCS checkout.
+ *
+ * @param jobId A hand-off job id (digits only; checked by the caller).
+ * @param role Which model this step uses.
+ * @returns Nothing; throws when the CLI is not configured or a run is going.
+ */
+export function startImageAgentRun(jobId: string, role: ImageRunRole): void {
+  if (!canRunImageAgent()) {
+    throw new Error(
+      'Set AGENT_IMAGE_CLI and AGENT_IMAGE_CLI_PATH to start a hidden image session.',
+    );
+  }
+  if (live.has(jobId)) {
+    throw new Error(`A session is already working on job ${jobId}.`);
+  }
+  const agent = ADAPTERS.cursor;
+  const dir = runDir();
+  const configDir = path.join(dir, 'cursor-config');
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(configDir, 'cli-config.json'),
+    JSON.stringify(agent.settings(dir), null, 2),
+  );
+  const modelEnv = role === 'events' ? 'AGENT_EVENTS_MODEL' : 'AGENT_IMAGE_MODEL';
+  const configured = (role === 'events'
+    ? process.env.AGENT_EVENTS_MODEL
+    : process.env.AGENT_IMAGE_MODEL) ?? '';
+  const model = cursorModelSlug(configured);
+  if (model === '') {
+    throw new Error(`Set ${modelEnv} so this run does not use the default model.`);
+  }
+  const script = process.env.AGENT_IMAGE_CLI_PATH?.trim() ?? '';
+  const installDir = path.dirname(script);
+  const node = path.join(installDir, 'node.exe');
+  const entry = path.join(installDir, 'index.js');
+  if (!fs.existsSync(node) || !fs.existsSync(entry)) {
+    throw new Error('AGENT_IMAGE_CLI_PATH must be the cursor-agent.ps1 next to node.exe.');
+  }
+  launch(jobId, agent, imageRunPrompt(jobId, dir), [], {
+    executable: node,
+    leadingArgs: [entry],
+    model,
+    env: { CURSOR_CONFIG_DIR: configDir },
+  });
 }
 
 /**
@@ -392,7 +660,8 @@ export function readAgentRun(jobId: string): RunProgress {
   const exitCode = fs.existsSync(exitPath) ? Number(fs.readFileSync(exitPath, 'utf8')) : null;
   if (exitCode !== null && exitCode !== 0) {
     const stderr = fs.readFileSync(jobFile(jobId, 'err.log'), 'utf8').trim();
-    if (stderr) events.push({ text: stderr.split('\n').slice(-1)[0].slice(0, 200), problem: true });
+    const text = problemLine(stderr);
+    if (text) events.push({ text, problem: true });
   }
   return { started: true, running: exitCode === null, exitCode, events, resumable };
 }

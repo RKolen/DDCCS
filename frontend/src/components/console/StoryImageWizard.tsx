@@ -10,15 +10,24 @@ import { AiTag, Icon, Spinner } from './atoms';
 import StagingCanvas from './StagingCanvas';
 import { ImageLightbox } from '../atoms/ImageLightbox';
 import {
-  enqueueJob, fetchJob, isFinished, jobResult, resolveJob, useJobPolling, JOB_TYPES,
+  enqueueJob, fetchJob, fetchJobs, isFinished, jobResult, resolveJob, useJobPolling, JOB_TYPES,
   type AiJob,
 } from '../../utils/aiJobs';
+import { agentImageReviewLine } from '../../utils/imageBrief';
+import {
+  AGENT_NAME, HANDOFF_CAN_RUN, IMAGE_HANDOFF_CAN_RUN, imageHandoffCommand, IMAGE_AGENT_NAME,
+  openEventsHandoff, openImageHandoff, startHandoffRun, startImageHandoffRun,
+  useHandoffRunProgress, useImageRunner, useRunner,
+} from '../../utils/handoff';
+import type { ImageHandoffRole } from '../../utils/handoff';
 import {
   ANGLE_OPTIONS, DEFAULT_ANGLE, DEFAULT_MOOD, DEFAULT_SETTING, DEFAULT_SHOT,
-  DEFAULT_TOWARD, FACING_OPTIONS, MAX_ACTION_CHARS, MOOD_OPTIONS,
-  POSE_OPTIONS, prefersRegions, reorderTo, TOWARD_OPTIONS,
+  DEFAULT_TIME, DEFAULT_TOWARD, FACING_OPTIONS, GAZE_OPTIONS, MAX_ACTION_CHARS,
+  MOOD_OPTIONS, POSE_OPTIONS, prefersRegions, reorderTo, TIME_OPTIONS, TOWARD_OPTIONS,
   SETTING_OPTIONS, SHOT_OPTIONS, type StagePlacement, toPlacementsPayload,
-  eventsFromResult, passageTitle, passagesFromBody, toPeoplePayload, toRosterPayload,
+  eventsFromResult, idsNamedInText, passageTitle, passagesFromBody, storyOpening,
+  toPeoplePayload,
+  toRosterPayload,
   type StoryEventChoice, type StoryEventsJobResult,
   type StoryIllustrationJobResult, type StoryImageRosterPerson,
 } from '../../utils/storyImage';
@@ -32,6 +41,8 @@ export interface StoryImageWizardProps {
   roster: StoryImageRosterPerson[];
   /** Character ids present in this story; empty means the whole party. */
   presentIds?: string[];
+  /** Campaign name, so a scene can look the place up in that world's lore. */
+  campaignName?: string;
   /** The story body, so a passage can be picked without asking the model. */
   storyBody?: string;
   /** Job the activity bar sent us back to, still running or awaiting review. */
@@ -53,6 +64,9 @@ type Phase = 'idle' | 'events' | 'pick' | 'manual' | 'cast' | 'render' | 'review
  * @returns One sentence naming both groups, or saying there were none.
  */
 function likenessSummary(candidate: StoryIllustrationJobResult): string {
+  if (candidate.generator === 'agent') {
+    return agentImageReviewLine(candidate.referenceNames ?? []);
+  }
   const leads = candidate.leadFaces ?? [];
   const swapped = candidate.swappedFaces ?? [];
   const total = leads.length + swapped.length;
@@ -116,9 +130,23 @@ function PersonSelect({ label, value, options, onPick }: PersonSelectProps): Rea
 /** Turns with a left and a right. Front and away read the same either way. */
 const HANDED = new Set(['three_quarter', 'side']);
 
+/**
+ * Whether a finished events job already lists moments for this story.
+ *
+ * @param job The job to test.
+ * @param storyId The story the wizard is open on.
+ * @returns True when the picker can use this result as it stands.
+ */
+function eventsReadyForStory(job: AiJob, storyId: string): boolean {
+  if (job.type !== JOB_TYPES.storyEvents) return false;
+  const result = jobResult<StoryEventsJobResult>(job);
+  if (eventsFromResult(result).length === 0) return false;
+  return job.subjectId === storyId || result?.storyId === storyId;
+}
+
 export function StoryImageWizard({
-  storyId, storyTitle, roster, presentIds = [], reviewJobId = null, compact = false,
-  storyBody = '',
+  storyId, storyTitle, roster, presentIds = [], campaignName = '', reviewJobId = null,
+  compact = false, storyBody = '',
 }: StoryImageWizardProps): React.ReactElement {
   const [open, setOpen] = React.useState(false);
   const [phase, setPhase] = React.useState<Phase>('idle');
@@ -139,6 +167,7 @@ export function StoryImageWizard({
   const [angle, setAngle] = React.useState(DEFAULT_ANGLE);
   const [setting, setSetting] = React.useState(DEFAULT_SETTING);
   const [mood, setMood] = React.useState(DEFAULT_MOOD);
+  const [time, setTime] = React.useState(DEFAULT_TIME);
   // Per character, keyed by Drupal id. Absent means "whatever the shot
   // analysis wrote", so an operator types only where they disagree.
   const [actions, setActions] = React.useState<Map<string, string>>(new Map());
@@ -146,10 +175,25 @@ export function StoryImageWizard({
   // more than two people and the wrong one for a portrait-ish two-hander, so
   // it tracks the cast until the operator says otherwise.
   const [regionsChoice, setRegionsChoice] = React.useState<boolean | null>(null);
-  const regions = regionsChoice ?? prefersRegions(inShot.size);
+  const [storyRunner] = useRunner();
+  const [imageRunner] = useImageRunner();
+  const drawnByAgent = imageRunner === 'agent';
+  const [figuresChoice, setFiguresChoice] = React.useState<boolean | null>(null);
+  const skipFigures = figuresChoice ?? drawnByAgent;
+  // Finding events follows the image switch. A hidden Cursor session runs
+  // when that CLI is configured; otherwise the console opens Cursor. Claude's
+  // hidden session is only the fallback when images still render locally.
+  const eventsByClaude = !drawnByAgent && storyRunner === 'agent' && HANDOFF_CAN_RUN;
+  const imageHidden = drawnByAgent && IMAGE_HANDOFF_CAN_RUN;
+  const eventsRun = useHandoffRunProgress((eventsByClaude || imageHidden) ? eventsJobId : null);
+  const renderRun = useHandoffRunProgress(imageHidden ? renderJobId : null);
+  const regions = (drawnByAgent || skipFigures)
+    ? false
+    : (regionsChoice ?? prefersRegions(inShot.size));
   // Per character. The Camera select above is where the lens is; this is
   // which way each person is turned, which is the half that was missing.
   const [facings, setFacings] = React.useState<Map<string, string>>(new Map());
+  const [gazes, setGazes] = React.useState<Map<string, string>>(new Map());
   // The stance itself. "Doing" only ever reached the prompt, and a skeleton
   // drawn standing beats the word "walking": ControlNet obeys geometry.
   const [poses, setPoses] = React.useState<Map<string, string>>(new Map());
@@ -218,6 +262,32 @@ export function StoryImageWizard({
   useJobPolling(eventsJobId, onEventsDone);
   useJobPolling(renderJobId, onRenderDone);
 
+  /* A hidden session that dies before claim leaves the job queued, so the
+     poll above never ends. Leave the spinner and show why. */
+  React.useEffect(() => {
+    const stopped = (run: typeof eventsRun): string | null => {
+      if (run == null || !run.started || run.running) return null;
+      if (run.exitCode === null || run.exitCode === 0) return null;
+      return [...run.events].reverse().find(event => event.problem)?.text
+        ?? 'The session ended before it finished the job.';
+    };
+    if (phase === 'events') {
+      const message = stopped(eventsRun);
+      if (message === null) return;
+      setError(message);
+      setEventsJobId(null);
+      setPhase('manual');
+      return;
+    }
+    if (phase === 'render') {
+      const message = stopped(renderRun);
+      if (message === null) return;
+      setError(message);
+      setRenderJobId(null);
+      setPhase('cast');
+    }
+  }, [phase, eventsRun, renderRun]);
+
   /* Pick up a job the activity bar sent us to, whether it is still running or
      already finished and waiting on a decision. */
   React.useEffect(() => {
@@ -253,19 +323,62 @@ export function StoryImageWizard({
     return () => { cancelled = true; };
   }, [reviewJobId, storyId, onEventsDone, onRenderDone]);
 
-  const startEvents = async (): Promise<void> => {
+  const startImageQuiet = async (jobId: string, role: ImageHandoffRole): Promise<void> => {
+    try {
+      await startImageHandoffRun(jobId, role);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '';
+      if (message.includes('already working')) return;
+      throw err;
+    }
+  };
+
+  const startEvents = async (force = false): Promise<void> => {
     setError(null);
     setCandidate(null);
     setPicked(null);
     setOpen(true);
+    if (!force && events.length > 0) {
+      setPhase('pick');
+      return;
+    }
     setPhase('events');
     try {
+      if (!force) {
+        const done = await fetchJobs(['success'], 20);
+        const reused = done.find(job => eventsReadyForStory(job, storyId));
+        if (reused) {
+          setEventsJobId(null);
+          onEventsDone(reused);
+          return;
+        }
+      }
+      const live = await fetchJobs(['queued', 'processing'], 20);
+      const runningJob = live.find(job =>
+        job.type === JOB_TYPES.storyEvents && job.subjectId === storyId);
+      if (runningJob) {
+        setEventsJobId(runningJob.id);
+        if (drawnByAgent && runningJob.runner === 'agent' && imageHidden) {
+          await startImageQuiet(runningJob.id, 'events');
+        } else if (drawnByAgent && runningJob.runner === 'agent') {
+          openEventsHandoff(runningJob.id);
+        }
+        return;
+      }
       const job = await enqueueJob(
         JOB_TYPES.storyEvents,
         `Events: ${storyTitle}`,
-        { storyId, roster: toRosterPayload(roster) },
+        {
+          storyId,
+          roster: toRosterPayload(roster),
+          ...(drawnByAgent ? { imageAgent: true } : {}),
+        },
+        (drawnByAgent || eventsByClaude) ? 'agent' : 'local',
       );
       setEventsJobId(job.id);
+      if (drawnByAgent && imageHidden) await startImageQuiet(job.id, 'events');
+      else if (drawnByAgent) openEventsHandoff(job.id);
+      else if (job.runner === 'agent') await startHandoffRun(job.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not queue event extraction.');
       setPhase('idle');
@@ -291,7 +404,7 @@ export function StoryImageWizard({
     setError(null);
     setCandidate(null);
     setEvents([]);
-    setPicked({ title: saved.title, oneLine: '', excerpt: saved.excerpt });
+    setPicked({ title: saved.title, oneLine: '', excerpt: saved.excerpt, time: saved.time });
     setInShot(new Set(saved.inShot));
     setLikeness(new Set(saved.likeness));
     setFacings(new Map(saved.facings));
@@ -303,6 +416,8 @@ export function StoryImageWizard({
     setAngle(saved.angle);
     setSetting(saved.setting);
     setMood(saved.mood);
+    setTime(saved.time);
+    setGazes(new Map(saved.gazes));
     setRegionsChoice(saved.regionsChoice);
     setPlacements(saved.placements);
     setOpen(true);
@@ -315,11 +430,15 @@ export function StoryImageWizard({
   };
 
   const chooseEvent = (event: StoryEventChoice): void => {
+    const named = idsNamedInText(roster, `${event.title}\n${event.oneLine}\n${event.excerpt}`);
+    const shot = named.length > 0 ? named : [...defaultShot];
     setPicked(event);
-    setInShot(new Set(defaultShot));
+    setTime(event.time || DEFAULT_TIME);
+    setGazes(new Map());
+    setInShot(new Set(shot));
     const withPortrait = new Set(
       roster
-        .filter(person => defaultShot.has(person.characterId) && hasPortrait(person))
+        .filter(person => shot.includes(person.characterId) && hasPortrait(person))
         .map(person => person.characterId),
     );
     setLikeness(withPortrait);
@@ -327,7 +446,7 @@ export function StoryImageWizard({
   };
 
   const chooseExcerpt = (excerpt: string): void => {
-    chooseEvent({ title: passageTitle(excerpt, storyTitle), oneLine: '', excerpt });
+    chooseEvent({ title: passageTitle(excerpt, storyTitle), oneLine: '', excerpt, time: '' });
   };
 
   const setFor = (
@@ -368,7 +487,7 @@ export function StoryImageWizard({
       towards: [...towards],
       order,
       actions: [...actions],
-      shot, angle, setting, mood, regionsChoice, placements,
+      shot, angle, setting, mood, time, gazes: [...gazes], regionsChoice, placements,
     };
     saveSetup(storyId, setup);
     setSaved(setup);
@@ -379,17 +498,32 @@ export function StoryImageWizard({
         {
           storyId,
           title: picked.title,
+          storyTitle,
+          opening: storyOpening(storyBody),
+          oneLine: picked.oneLine,
           excerpt: picked.excerpt,
-          roster: toRosterPayload(roster),
-          people: toPeoplePayload(selected, likeness, actions),
-          placements,
+          ...(campaignName.trim() !== '' ? { campaignName: campaignName.trim() } : {}),
+          roster: toRosterPayload(roster).map(person => (
+            imageRunner === 'agent' ? { ...person, appearance: '' } : person
+          )),
+          people: toPeoplePayload(selected, likeness, actions, gazes).map(person => (
+            imageRunner === 'agent' ? { ...person, appearance: '' } : person
+          )),
+          placements: skipFigures
+            ? toPlacementsPayload(selected, facings, poses, towards, order)
+            : placements,
+          staged: !skipFigures,
           shot,
           angle,
           setting,
           mood,
+          time,
           regions,
         },
+        imageRunner,
       );
+      if (job.runner === 'agent' && IMAGE_HANDOFF_CAN_RUN) await startImageQuiet(job.id, 'picture');
+      else if (job.runner === 'agent') openImageHandoff(job.id);
       setRenderJobId(job.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not queue the illustration.');
@@ -499,7 +633,16 @@ export function StoryImageWizard({
         <div className="story-image-panel" role="dialog" aria-label="Generate a scene illustration">
           {error && <p className="arc-error">{error}</p>}
 
-          {phase === 'events' && <Spinner label="Finding events" />}
+          {phase === 'events' && (
+            <Spinner label={imageHidden
+              ? (eventsRun?.events.slice(-1)[0]?.text ?? `Finding events with ${IMAGE_AGENT_NAME}`)
+              : drawnByAgent
+              ? `Finding events with ${IMAGE_AGENT_NAME}`
+              : eventsByClaude
+                ? (eventsRun?.events.slice(-1)[0]?.text ?? `Finding events with ${AGENT_NAME}`)
+                : 'Finding events'}
+            />
+          )}
 
           {phase === 'pick' && (
             <>
@@ -517,6 +660,9 @@ export function StoryImageWizard({
               <div className="story-image-actions">
                 <button type="button" className="ghost-btn" onClick={() => setPhase('manual')}>
                   None of these - pick a passage myself
+                </button>
+                <button type="button" className="ghost-btn" onClick={() => { void startEvents(true); }}>
+                  Find moments again
                 </button>
               </div>
             </>
@@ -570,7 +716,8 @@ export function StoryImageWizard({
           {phase === 'cast' && picked && (
             <>
               <p className="story-image-lead">
-                {picked.title}. Who is in this shot? Likeness uses a stored
+                {picked.title}. People named in this passage start ticked.
+                Untick anyone who is not in this moment. Likeness uses a stored
                 portrait; everyone else is described in the prompt.
               </p>
               {([['Player characters', pcs], ['NPCs', npcs]] as const)
@@ -640,6 +787,14 @@ export function StoryImageWizard({
                               value={facings.get(person.characterId) ?? ''}
                               options={FACING_OPTIONS}
                               onPick={value => setFor(setFacings, person.characterId, value)}
+                            />
+                          )}
+                          {inShot.has(person.characterId) && (
+                            <PersonSelect
+                              label="Gaze"
+                              value={gazes.get(person.characterId) ?? ''}
+                              options={GAZE_OPTIONS}
+                              onPick={value => setFor(setGazes, person.characterId, value)}
                             />
                           )}
                           {inShot.has(person.characterId)
@@ -726,27 +881,53 @@ export function StoryImageWizard({
                     ))}
                   </select>
                 </label>
+                <label>
+                  Time
+                  <select
+                    className="arc-select"
+                    value={time}
+                    onChange={event => setTime(event.target.value)}
+                  >
+                    {TIME_OPTIONS.map(option => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                  </select>
+                </label>
               </div>
-              <StagingCanvas
-                people={roster
-                  .filter(person => inShot.has(person.characterId))
-                  .map(person => ({ name: person.name, characterId: person.characterId }))}
-                shot={shot}
-                placements={placements}
-                onChange={setPlacements}
-              />
               <label className="story-image-regions">
                 <input
                   type="checkbox"
-                  checked={regions}
-                  onChange={event => setRegionsChoice(event.target.checked)}
+                  checked={skipFigures}
+                  onChange={event => setFiguresChoice(event.target.checked)}
                 />
-                Paint each character separately
+                Skip stick figures
               </label>
+              {!skipFigures && (
+                <StagingCanvas
+                  people={roster
+                    .filter(person => inShot.has(person.characterId))
+                    .map(person => ({ name: person.name, characterId: person.characterId }))}
+                  shot={shot}
+                  placements={placements}
+                  onChange={setPlacements}
+                />
+              )}
+              {!drawnByAgent && !skipFigures && (
+                <label className="story-image-regions">
+                  <input
+                    type="checkbox"
+                    checked={regions}
+                    onChange={event => setRegionsChoice(event.target.checked)}
+                  />
+                  Paint each character separately
+                </label>
+              )}
               <p className="story-image-likeness--none story-image-regions-note">
-                {regions
-                  ? 'Each character gets their own prompt and pass. Slower, and the only way a large cast all appear.'
-                  : 'One prompt for everyone, likeness for at most two. Fine for one or two characters.'}
+                {drawnByAgent
+                  ? 'One picture. Positions are described in words. Marked portraits are references, not locked faces.'
+                  : regions
+                    ? 'Each character gets their own prompt and pass. Slower, and the only way a large cast all appear.'
+                    : 'One prompt for everyone, likeness for at most two. Fine for one or two characters.'}
               </p>
               {angle === 'behind' && likeness.size > 0 && (
                 <p className="story-image-likeness--none">
@@ -768,7 +949,14 @@ export function StoryImageWizard({
             </>
           )}
 
-          {phase === 'render' && <Spinner label="Rendering on the host queue" />}
+          {phase === 'render' && (
+            <Spinner label={imageHidden
+              ? (renderRun?.events.slice(-1)[0]?.text ?? `Drawing with ${IMAGE_AGENT_NAME}`)
+              : drawnByAgent
+                ? `Waiting for ${IMAGE_AGENT_NAME}. ${imageHandoffCommand(renderJobId ?? '')}`
+                : 'Rendering on the host queue'}
+            />
+          )}
 
           {phase === 'review' && candidate && (
             <div className="portrait-review">

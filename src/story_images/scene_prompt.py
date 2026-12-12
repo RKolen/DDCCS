@@ -14,7 +14,8 @@ _BASE_STYLE = (
 )
 _NEGATIVE = (
     "lowres, blurry, deformed, extra limbs, extra heads, mutated hands, "
-    "bad anatomy, watermark, text, signature, cropped faces, "
+    "bad anatomy, watermark, text, subtitle, title, caption, caption bar, "
+    "lettering, signature, cropped faces, "
     "character sheet, plain background"
 )
 

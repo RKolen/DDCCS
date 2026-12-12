@@ -112,7 +112,8 @@ FIGURE_NEGATIVE = (
     "other people, crowd, bystanders, background figures, "
     "magic circle, glowing runes behind, halo, mandala, ornate background, "
     "vignette, patterned backdrop, "
-    "watermark, signature, artist name, text, lettering, logo, border, frame, "
+    "watermark, signature, artist name, text, subtitle, title, caption, "
+    "caption bar, lettering, logo, border, frame, "
     "cropped feet, cut off feet, cropped head, feet out of frame"
 )
 

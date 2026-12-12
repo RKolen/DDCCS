@@ -116,6 +116,16 @@ export interface ActivityItem {
    */
   handoffOpen?: boolean;
   /**
+   * True for a portrait or scene handed to the image agent. The row opens
+   * that agent instead of the story one.
+   */
+  imageHandoff?: boolean;
+  /**
+   * True for finding events when that step has its own open link. The row
+   * opens that link instead of the portrait and scene one.
+   */
+  eventsHandoff?: boolean;
+  /**
    * True for a failed agent hand-off. The row offers to run it on the local
    * models instead, which moves the job to the local queue.
    */

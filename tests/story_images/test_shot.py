@@ -132,6 +132,9 @@ def test_scene_prompt_is_a_wide_shot_not_a_portrait() -> None:
     assert "Barliman Butterbur" in positive
     assert "multiple people" not in negative
     assert "two people" not in negative
+    assert "subtitle" in negative
+    assert "caption bar" in negative
+    assert "human skin" not in negative
     print("  [OK] Whole figures, named people, crowd not banned")
 
 

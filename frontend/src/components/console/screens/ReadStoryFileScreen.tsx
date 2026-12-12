@@ -187,6 +187,7 @@ export function ReadStoryFileScreen({ ctx, setCtx }: ScreenProps): React.ReactEl
                     storyTitle={story.title}
                     roster={roster}
                     presentIds={story.charactersPresentIds}
+                    campaignName={story.campaign ?? ctx.activeCampaignName ?? ''}
                     reviewJobId={reviewJobId}
                     storyBody={html}
                   />

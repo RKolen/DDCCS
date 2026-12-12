@@ -196,6 +196,9 @@ def test_no_facing_adds_nothing() -> None:
     assert region_render.figure_framing([], "Aragorn") == ("", "")
     unset = [regions_mod.Placement("Aragorn")]
     assert region_render.figure_framing(unset, "Aragorn") == ("", "")
+    assert "subtitle" in region_render.FIGURE_NEGATIVE
+    assert "caption bar" in region_render.FIGURE_NEGATIVE
+    assert "human skin" not in region_render.FIGURE_NEGATIVE
     print("  [OK] No angle terms when none was chosen")
 
 

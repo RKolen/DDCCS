@@ -55,6 +55,14 @@ export const HANDOFF_CAN_OPEN = OPEN_URL_TEMPLATE.includes('{prompt}');
  */
 export const HANDOFF_CAN_RUN = HANDOFF_AVAILABLE && process.env.GATSBY_AGENT_RUN === 'true';
 
+/**
+ * Whether portraits and scenes start a hidden Cursor session
+ * (`AGENT_IMAGE_CLI` in the root `.env`, bridged as `GATSBY_AGENT_IMAGE_RUN`).
+ * Then the console does not open Cursor. The deeplink is only the fallback
+ * when this is off.
+ */
+export const IMAGE_HANDOFF_CAN_RUN = process.env.GATSBY_AGENT_IMAGE_RUN === 'true';
+
 /** One line of a hidden session's progress. */
 export interface HandoffRunEvent {
   text: string;
@@ -92,6 +100,30 @@ export async function startHandoffRun(jobId: string, notes?: string): Promise<vo
   }
 }
 
+/** Which hidden image run to start. Scene pick and drawing use different models. */
+export type ImageHandoffRole = 'events' | 'picture';
+
+/**
+ * Start a hidden Cursor session on a portrait, a scene, or finding events.
+ *
+ * Nothing is opened. The server picks the model from its own env.
+ *
+ * @param jobId The hand-off job id.
+ * @param role Scene pick (`events`) or a portrait or scene (`picture`).
+ * @throws When the server refuses.
+ */
+export async function startImageHandoffRun(jobId: string, role: ImageHandoffRole): Promise<void> {
+  const res = await fetch('/api/handoff-run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jobId, imageRole: role }),
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error ?? `Could not start the session (${res.status})`);
+  }
+}
+
 /**
  * Read a job's hidden-session progress once.
  *
@@ -121,7 +153,7 @@ const RUN_POLL_MS = 3000;
 export function useHandoffRunProgress(jobId: string | null, round = 0): HandoffRunProgress | null {
   const [progress, setProgress] = React.useState<HandoffRunProgress | null>(null);
   React.useEffect(() => {
-    if (!jobId || !HANDOFF_CAN_RUN) return undefined;
+    if (!jobId || (!HANDOFF_CAN_RUN && !IMAGE_HANDOFF_CAN_RUN)) return undefined;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const poll = async (): Promise<void> => {
@@ -253,4 +285,157 @@ export function openHandoff(jobId: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
+}
+
+/**
+ * Handing a portrait or a scene to an image-capable agent.
+ *
+ * Separate from the story switch: that one opens the story agent, and this
+ * one opens whichever agent this machine uses to draw. The env flag only
+ * reveals the switch. The stored choice starts at local.
+ */
+
+/** Whether this machine offers image hand-off at all. */
+export const IMAGE_HANDOFF_AVAILABLE = process.env.GATSBY_AGENT_IMAGE_HANDOFF === 'true';
+
+/**
+ * The name shown on the render switch, from `GATSBY_AGENT_IMAGE_NAME`.
+ * Falls back to a generic word, never to a vendor.
+ */
+export const IMAGE_AGENT_NAME = process.env.GATSBY_AGENT_IMAGE_NAME?.trim() || 'agent';
+
+/** The command that works one image job. `{job}` is the job id. */
+const IMAGE_COMMAND_TEMPLATE = process.env.GATSBY_AGENT_IMAGE_COMMAND?.trim()
+  || 'Follow docs/HANDOFF_WORKER.md to work DDCCS hand-off job {job}.';
+
+/** The link that opens the image agent. `{prompt}` is the encoded command. */
+const IMAGE_OPEN_URL_TEMPLATE = process.env.GATSBY_AGENT_IMAGE_OPEN_URL?.trim() ?? '';
+
+/** Whether the console can open the image agent, or only show the command. */
+export const IMAGE_HANDOFF_CAN_OPEN = IMAGE_OPEN_URL_TEMPLATE.includes('{prompt}');
+
+/**
+ * The link that opens scene pick, from `GATSBY_AGENT_EVENTS_OPEN_URL`.
+ *
+ * Separate from the image link so the two can name different windows. Empty
+ * means scene pick uses the image link.
+ */
+const EVENTS_OPEN_URL_TEMPLATE = process.env.GATSBY_AGENT_EVENTS_OPEN_URL?.trim() ?? '';
+
+/** Whether scene pick has its own open link. */
+export const EVENTS_HANDOFF_CAN_OPEN = EVENTS_OPEN_URL_TEMPLATE.includes('{prompt}');
+
+/** Where the image switch is remembered, per browser. */
+const IMAGE_RUNNER_KEY = 'ddccs.imageRunner';
+
+/** Fired in this tab when the image switch changes. */
+const IMAGE_RUNNER_EVENT = 'ddccs:imageRunner';
+
+/**
+ * Read the stored image runner.
+ *
+ * @returns The runner new portrait and scene jobs should use. Always `local`
+ *   when image hand-off is not available or nothing is stored.
+ */
+export function readImageRunner(): JobRunner {
+  if (!IMAGE_HANDOFF_AVAILABLE || typeof window === 'undefined') return 'local';
+  try {
+    return window.localStorage.getItem(IMAGE_RUNNER_KEY) === 'agent' ? 'agent' : 'local';
+  } catch {
+    return 'local';
+  }
+}
+
+/**
+ * Store the image runner and tell every reader in this tab.
+ *
+ * @param runner The runner new portrait and scene jobs should use.
+ */
+export function writeImageRunner(runner: JobRunner): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(IMAGE_RUNNER_KEY, runner);
+  } catch {
+    /* A blocked store only loses the preference; jobs still render locally. */
+  }
+  window.dispatchEvent(new Event(IMAGE_RUNNER_EVENT));
+}
+
+/**
+ * The image runner, kept in step with its switch.
+ *
+ * Starts local on the server render and the first client render, then reads
+ * the stored value after mount, so hydration never mismatches.
+ *
+ * @returns The current runner and a setter that stores a new one.
+ */
+export function useImageRunner(): [JobRunner, (runner: JobRunner) => void] {
+  const [runner, setRunner] = React.useState<JobRunner>('local');
+
+  React.useEffect(() => {
+    const sync = (): void => { setRunner(readImageRunner()); };
+    sync();
+    window.addEventListener(IMAGE_RUNNER_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(IMAGE_RUNNER_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  return [runner, writeImageRunner];
+}
+
+/**
+ * The command that works one image hand-off job.
+ *
+ * @param jobId The hand-off job id.
+ * @returns The command to give the agent.
+ */
+export function imageHandoffCommand(jobId: string): string {
+  return IMAGE_COMMAND_TEMPLATE.split('{job}').join(jobId);
+}
+
+/**
+ * Open one configured link on a hand-off job.
+ *
+ * The link only prefills the chat. Nothing runs until the operator accepts
+ * the new chat and sends the prompt. A browser with no handler for the
+ * scheme leaves the console page where it is.
+ *
+ * @param template The open-link template, with `{prompt}` in it.
+ * @param jobId The hand-off job id.
+ */
+function openPromptLink(template: string, jobId: string): void {
+  if (!template.includes('{prompt}') || typeof document === 'undefined') return;
+  const prompt = encodeURIComponent(imageHandoffCommand(jobId));
+  const anchor = document.createElement('a');
+  anchor.href = template.split('{prompt}').join(prompt);
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+/**
+ * Open the image agent on a portrait or a scene.
+ *
+ * @param jobId The hand-off job id.
+ */
+export function openImageHandoff(jobId: string): void {
+  openPromptLink(IMAGE_OPEN_URL_TEMPLATE, jobId);
+}
+
+/**
+ * Open the agent that finds events.
+ *
+ * Uses the events link when one is set, and the image link otherwise.
+ *
+ * @param jobId The hand-off job id.
+ */
+export function openEventsHandoff(jobId: string): void {
+  openPromptLink(
+    EVENTS_HANDOFF_CAN_OPEN ? EVENTS_OPEN_URL_TEMPLATE : IMAGE_OPEN_URL_TEMPLATE,
+    jobId,
+  );
 }

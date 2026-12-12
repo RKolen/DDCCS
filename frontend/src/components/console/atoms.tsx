@@ -6,7 +6,9 @@
  */
 
 import * as React from 'react';
-import { AGENT_NAME, openHandoff } from '../../utils/handoff';
+import {
+  AGENT_NAME, IMAGE_AGENT_NAME, openEventsHandoff, openHandoff, openImageHandoff,
+} from '../../utils/handoff';
 import type {
   IconName, ActivityItem, Campaign,
 } from './menuData';
@@ -122,7 +124,13 @@ export function ActivityRow({ item, onOpen, onRequeue }: ActivityRowProps): Reac
   const openable = item.target != null && onOpen != null;
   const retryLocally = Boolean(item.retryLocally);
   const requeueable = (Boolean(item.stalled) || retryLocally) && item.jobId != null && onRequeue != null;
-  const handoffJobId = item.handoffOpen ? item.jobId : undefined;
+  const handoffJobId = (item.handoffOpen || item.imageHandoff || item.eventsHandoff)
+    ? item.jobId
+    : undefined;
+  const openAgent = item.eventsHandoff
+    ? openEventsHandoff
+    : item.imageHandoff ? openImageHandoff : openHandoff;
+  const agentLabel = (item.imageHandoff || item.eventsHandoff) ? IMAGE_AGENT_NAME : AGENT_NAME;
   return (
     <div className={`activity-row activity-${item.status}${item.needsReview ? ' activity-review' : ''}${item.stalled ? ' activity-stalled' : ''}`}>
       <div className="activity-head">
@@ -145,9 +153,9 @@ export function ActivityRow({ item, onOpen, onRequeue }: ActivityRowProps): Reac
             <button
               type="button"
               className="activity-open"
-              onClick={() => { openHandoff(handoffJobId); }}
+              onClick={() => { openAgent(handoffJobId); }}
             >
-              <Icon name="chevron" size={10} /> Open {AGENT_NAME}
+              <Icon name="chevron" size={10} /> Open {agentLabel}
             </button>
           )}
           {openable && (

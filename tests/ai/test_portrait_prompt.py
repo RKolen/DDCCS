@@ -20,7 +20,9 @@ def test_build_portrait_prompt_includes_descriptor() -> None:
     assert "Dunedain" in positive
     assert "human" in positive
     assert "Ranger" in positive
-    assert negative, "Negative prompt should not be empty"
+    assert "subtitle" in negative
+    assert "caption bar" in negative
+    assert "human skin" not in negative
     print("  [OK] Descriptor and negative prompt present")
 
 

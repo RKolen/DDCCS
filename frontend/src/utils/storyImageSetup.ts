@@ -12,7 +12,7 @@
  * repository, which is why it may hold whatever names a live campaign uses.
  */
 
-import { DEFAULT_ANGLE, DEFAULT_MOOD, DEFAULT_SETTING, DEFAULT_SHOT,
+import { DEFAULT_ANGLE, DEFAULT_MOOD, DEFAULT_SETTING, DEFAULT_SHOT, DEFAULT_TIME,
   type StageLimb, type StagePlacement } from './storyImage';
 
 const KEY_PREFIX = 'ddccs:storyImageSetup:';
@@ -32,6 +32,8 @@ export interface StoryImageSetup {
   angle:         string;
   setting:       string;
   mood:          string;
+  time:          string;
+  gazes:         Array<[string, string]>;
   regionsChoice: boolean | null;
   placements:    StagePlacement[];
 }
@@ -120,6 +122,8 @@ export function loadSetup(storyId: string): StoryImageSetup | null {
     angle:         text(row.angle, DEFAULT_ANGLE),
     setting:       text(row.setting, DEFAULT_SETTING),
     mood:          text(row.mood, DEFAULT_MOOD),
+    time:          text(row.time, DEFAULT_TIME),
+    gazes:         pairs(row.gazes),
     regionsChoice: typeof row.regionsChoice === 'boolean' ? row.regionsChoice : null,
     placements:    placements(row.placements),
   };

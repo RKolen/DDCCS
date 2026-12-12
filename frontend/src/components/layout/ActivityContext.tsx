@@ -16,7 +16,10 @@ import {
   useJobActivity, jobResult, requeueJob, clearFinishedJobs, JOB_TYPES,
 } from '../../utils/aiJobs';
 import type { AiJob } from '../../utils/aiJobs';
-import { AGENT_NAME, HANDOFF_CAN_OPEN } from '../../utils/handoff';
+import {
+  AGENT_NAME, EVENTS_HANDOFF_CAN_OPEN, HANDOFF_CAN_OPEN, IMAGE_AGENT_NAME,
+  IMAGE_HANDOFF_CAN_OPEN, IMAGE_HANDOFF_CAN_RUN, readImageRunner,
+} from '../../utils/handoff';
 import type { PortraitJobResult } from '../../utils/portraitProfile';
 import type { StoryIllustrationJobResult } from '../../utils/storyImage';
 import type { ActivityItem, ActivityTarget } from '../console/menuData';
@@ -183,8 +186,14 @@ function jobToActivityItem(
         : undefined;
 
   const handedOff = job.runner === 'agent';
-  const handoffOpen = HANDOFF_CAN_OPEN && handedOff
-    && (job.state === 'queued' || job.state === 'processing');
+  const openableHandoff = job.state === 'queued' || job.state === 'processing';
+  const imageJob = usesImageAgent(job);
+  const eventsHandoff = !IMAGE_HANDOFF_CAN_RUN && EVENTS_HANDOFF_CAN_OPEN
+    && handedOff && openableHandoff
+    && job.type === JOB_TYPES.storyEvents && imageJob;
+  const imageHandoff = !IMAGE_HANDOFF_CAN_RUN && IMAGE_HANDOFF_CAN_OPEN
+    && handedOff && imageJob && openableHandoff && !eventsHandoff;
+  const handoffOpen = HANDOFF_CAN_OPEN && handedOff && !imageJob && openableHandoff;
   const retryLocally = handedOff && job.state === 'failure';
 
   const detail = storyReview
@@ -209,8 +218,42 @@ function jobToActivityItem(
     needsReview,
     stalled,
     handoffOpen,
+    imageHandoff,
+    eventsHandoff,
     retryLocally,
   };
+}
+
+/**
+ * Whether a hand-off should open the image agent.
+ *
+ * Portraits and scenes always do. Finding events does when the image switch
+ * is on, including a job queued before that choice was stored on the payload.
+ *
+ * @param job The job as the queue reports it.
+ * @returns True when the row should name and open the image agent.
+ */
+function usesImageAgent(job: AiJob): boolean {
+  if (job.type === JOB_TYPES.portrait || job.type === JOB_TYPES.illustration) return true;
+  if (job.type !== JOB_TYPES.storyEvents || job.runner !== 'agent') return false;
+  if (requestedImageAgent(job.request)) return true;
+  return IMAGE_HANDOFF_CAN_OPEN && readImageRunner() === 'agent';
+}
+
+/**
+ * Read the image-agent marker stored on an events job.
+ *
+ * @param request The job's JSON request, when the poll included it.
+ * @returns True when the wizard queued this events job for the image agent.
+ */
+function requestedImageAgent(request: string | null | undefined): boolean {
+  if (!request) return false;
+  try {
+    const parsed = JSON.parse(request) as { imageAgent?: unknown };
+    return parsed.imageAgent === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -224,9 +267,10 @@ function jobToActivityItem(
  */
 function handoffDetail(job: AiJob): string | null {
   if (job.runner !== 'agent') return null;
-  if (job.state === 'queued') return `Waiting for ${AGENT_NAME} to start it`;
-  if (job.state === 'processing') return `${AGENT_NAME} is working on it`;
-  if (job.state === 'failure') return `${AGENT_NAME}: ${job.message ?? 'failed'}`;
+  const name = usesImageAgent(job) ? IMAGE_AGENT_NAME : AGENT_NAME;
+  if (job.state === 'queued') return `Waiting for ${name} to start it`;
+  if (job.state === 'processing') return `${name} is working on it`;
+  if (job.state === 'failure') return `${name}: ${job.message ?? 'failed'}`;
   return null;
 }
 

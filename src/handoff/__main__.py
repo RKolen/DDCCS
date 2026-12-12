@@ -5,7 +5,9 @@ Usage (from the project root, with the project's virtualenv Python)::
     python -m src.handoff list
     python -m src.handoff claim <job id>
     python -m src.handoff complete <job id> --text-file <path> [--message <text>]
+    python -m src.handoff complete <job id> --image-file <path> [--message <text>]
     python -m src.handoff revise <job id> --text-file <path> [--message <text>]
+    python -m src.handoff references <job id> [--dir <folder>]
     python -m src.handoff fail <job id> --reason <text>
     python -m src.handoff lore <page> [--campaign <name>] [--query <words> | --all]
 
@@ -26,15 +28,17 @@ from src.handoff.handoff_client import (
     HandoffError,
     HandoffJob,
     claim_job,
+    complete_image,
     complete_job,
+    download_references,
     fail_job,
     fetch_prompt,
     get_job,
     list_waiting,
-    prepare_environment,
     revise_job,
 )
 from src.handoff.lore import lookup_lore
+from src.handoff.runtime import prepare_environment
 from src.utils.file_io import read_text_file
 
 
@@ -96,6 +100,7 @@ def _cmd_claim(args: argparse.Namespace) -> None:
         "campaign": _job_campaign(job),
         "targetWords": prompt.target_words,
         "prompt": prompt.prompt,
+        "references": [{"name": item.name, "url": item.url} for item in prompt.references],
     })
 
 
@@ -118,9 +123,17 @@ def _read_text(path: str) -> str:
 
 
 def _cmd_complete(args: argparse.Namespace) -> None:
-    """Complete a claimed job with the text in a file."""
-    text = _read_text(args.text_file)
-    _print(_job_summary(complete_job(args.job_id, text, args.message or "")))
+    """Complete a claimed job with a text file or a PNG."""
+    if args.image_file:
+        job = complete_image(args.job_id, args.image_file, args.message or "")
+    else:
+        job = complete_job(args.job_id, _read_text(args.text_file), args.message or "")
+    _print(_job_summary(job))
+
+
+def _cmd_references(args: argparse.Namespace) -> None:
+    """Download a job's likeness portraits and print their paths."""
+    _print(download_references(args.job_id, args.dir))
 
 
 def _cmd_revise(args: argparse.Namespace) -> None:
@@ -161,7 +174,9 @@ def _parser() -> argparse.ArgumentParser:
 
     complete = commands.add_parser("complete", help="Complete a claimed job.")
     complete.add_argument("job_id")
-    complete.add_argument("--text-file", required=True, help="UTF-8 file holding the result text.")
+    written = complete.add_mutually_exclusive_group(required=True)
+    written.add_argument("--text-file", help="UTF-8 file holding the result text.")
+    written.add_argument("--image-file", help="PNG the agent drew for a portrait or a scene.")
     complete.add_argument("--message", help="Summary for the activity bar.")
     complete.set_defaults(run=_cmd_complete)
 
@@ -170,6 +185,14 @@ def _parser() -> argparse.ArgumentParser:
     revise.add_argument("--text-file", required=True, help="UTF-8 file holding the revised text.")
     revise.add_argument("--message", help="Summary for the activity bar.")
     revise.set_defaults(run=_cmd_revise)
+
+    references = commands.add_parser("references", help="Download a job's likeness portraits.")
+    references.add_argument("job_id")
+    references.add_argument(
+        "--dir",
+        help="Folder to write under. Defaults to the system temp folder.",
+    )
+    references.set_defaults(run=_cmd_references)
 
     fail = commands.add_parser("fail", help="Fail a claimed job.")
     fail.add_argument("job_id")

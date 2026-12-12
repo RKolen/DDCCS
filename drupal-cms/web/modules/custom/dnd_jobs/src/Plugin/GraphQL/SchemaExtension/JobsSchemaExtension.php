@@ -105,6 +105,14 @@ class JobsSchemaExtension extends SdlSchemaExtensionPluginBase {
 
     $registry->addFieldResolver(
       'Mutation',
+      'storeHandoffImage',
+      $builder->produce('store_handoff_image')
+        ->map('id', $builder->fromArgument('id'))
+        ->map('image_base64', $builder->fromArgument('imageBase64')),
+    );
+
+    $registry->addFieldResolver(
+      'Mutation',
       'failHandoffJob',
       $builder->produce('handoff_ai_job')
         ->map('operation', $builder->fromValue('fail'))
@@ -143,6 +151,7 @@ class JobsSchemaExtension extends SdlSchemaExtensionPluginBase {
         'subjectId', 'stalled', 'created', 'processed',
       ],
       'AiJobClearResult' => ['cleared', 'kept'],
+      'HandoffStoredImage' => ['mediaId', 'imageUrl', 'alt'],
     ];
     foreach ($shapes as $type => $fields) {
       foreach ($fields as $field) {

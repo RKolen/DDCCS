@@ -15,8 +15,11 @@ process.env.GATSBY_AI_MODEL = process.env.GATSBY_AI_MODEL ?? process.env.AI_CREA
 process.env.GATSBY_AI_BASE_URL = process.env.GATSBY_AI_BASE_URL ?? process.env.AI_CREATIVE_BASE_URL;
 
 // Hidden agent sessions: the browser only learns whether they are set up
-// (AGENT_CLI in the root .env); what runs stays server-side.
+// (AGENT_CLI in the root .env); what runs stays server-side. Image jobs
+// have their own CLI (AGENT_IMAGE_CLI) so a story session and a picture
+// session are not the same program.
 process.env.GATSBY_AGENT_RUN = process.env.AGENT_CLI?.trim() ? 'true' : '';
+process.env.GATSBY_AGENT_IMAGE_RUN = process.env.AGENT_IMAGE_CLI?.trim() ? 'true' : '';
 
 // Bridge RAG vars from the root .env (RAG_WIKI_BASE_URL / RAG_RULES_BASE_URL)
 // to the GATSBY_ prefix so they are available in the browser bundle.

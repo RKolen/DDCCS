@@ -309,7 +309,7 @@ Drupal credentials.
 | `describe-image.ts` | POST | Sidecar (`/character/describe-image`) | Image→prompt: run the local Ollama vision model (`IMAGE_TO_PROMPT_MODEL`) over an image URL, returns `{ positive }`. Slow on CPU |
 | `save-image-prompt.ts` | POST | Drupal (`updateCharacter`) | Persist a character's reusable image prompt (`field_image_prompt`) |
 | `enqueue-job.ts` | POST | Drupal (`enqueueAiJob`) | Queue a heavy AI job (`{ type, payload, label, runner? }`) and return its id immediately; nothing runs during the call. `runner: "agent"` hands it to an agent CLI instead of the local job loop |
-| `handoff-prompt.ts` | POST | none (pure) | Build the prompt a handed-off job should be worked from (`{ type, request }` -> `{ prompt, targetWords, result }`), using the same helper as the local runner; called by `src/handoff/` from the agent. Story generation only for now |
+| `handoff-prompt.ts` | POST | none (pure) | Build the prompt a handed-off job should be worked from (`{ type, request }` -> `{ prompt, targetWords, result, references }`). Stories use the same helper as the local runner. Portraits and scenes use `utils/imageBrief.ts` and list likeness portrait URLs in `references`. Called by `src/handoff/` from the agent |
 | `job-status.ts` | GET | Drupal (`aiJob` / `aiJobs`) | Poll one job (`?id=`) or list recent ones (`?states=queued,processing&limit=`) for the activity drawer |
 | `resolve-job.ts` | POST | Drupal (`resolveAiJob`) | Accept (`{ id, accepted: true }`) or discard a finished job's result. Accepting a portrait job is what points `field_image` at the render; discarding leaves the character alone and keeps the media in the library. For a story job it is bookkeeping only: the console saves the story itself |
 | `requeue-job.ts` | POST | Drupal (`requeueAiJob`) | Put a stalled job back on the queue (`{ id, runner? }`); for a job whose worker died mid-run. Drupal cron does this automatically once a lease expires. With `runner` it also moves the job: **Retry locally** on a failed hand-off sends `runner: "local"` |
@@ -590,6 +590,66 @@ Story results carry `review: pending` like the other reviewable jobs; saving
 marks the job accepted and **Discard** marks it discarded, so the row goes away
 and clearing finished jobs keeps an undecided story until then.
 
+#### Rendering with an agent (image hand-off)
+
+Where `GATSBY_AGENT_IMAGE_HANDOFF=true` is set, Settings > AI shows a second
+switch, **Render with `<agent>`** (`src/utils/handoff.ts`,
+`ImageHandoffToggleRow`). It is remembered on its own (`ddccs.imageRunner`)
+and starts on local, so it does not move with **Write with `<agent>`**.
+
+| Variable | Meaning |
+| -------- | ------- |
+| `GATSBY_AGENT_IMAGE_NAME` | Name on the switch. Empty: "agent" |
+| `GATSBY_AGENT_IMAGE_COMMAND` | Command that works one image job; `{job}` is the id. Empty: follow `docs/HANDOFF_WORKER.md` |
+| `GATSBY_AGENT_IMAGE_OPEN_URL` | Link that prefills the agent for a portrait or a scene; `{prompt}` is the encoded command. Cursor: `cursor://anysphere.cursor-deeplink/prompt?text={prompt}&workspace=ddccs-images` |
+| `GATSBY_AGENT_EVENTS_OPEN_URL` | The same kind of link for finding events. Empty: events use the image link. Cursor: `cursor://anysphere.cursor-deeplink/prompt?text={prompt}&workspace=ddccs-pick` |
+
+With the switch on, the portrait studio (characters and NPCs) and the story
+image wizard enqueue `dnd_portrait` or `dnd_story_illustration` with
+`runner: "agent"`. When `AGENT_IMAGE_CLI` is set in the root `.env`, the
+console starts a hidden session and does not open Cursor. Scene pick uses
+`AGENT_EVENTS_MODEL`; a portrait or a scene uses `AGENT_IMAGE_MODEL`.
+Those values are Cursor CLI model ids (`grok-4.7-high`). A bracket form
+such as `grok-4.7[effort=high,fast=false]` is rewritten to that id before
+the session starts. The session works in the DDCCS checkout. With no image CLI, the console
+opens the image link, and finding events opens the events link when one
+is set. A link only prefills the chat: Cursor asks before it creates the
+chat, and nothing runs until the operator sends the prompt. `workspace`
+is the folder name of a Cursor window that is already open, and the
+Agents window ignores it. The model on a link is whichever model that
+window is set to.
+
+The brief is prose (`utils/imageBrief.ts`): one picture, aspect 3:4 or 16:9,
+who is in frame, and staging as sentences (place, pose name, facing). The
+story title and its opening go on a scene prompt, because the excerpt
+often does not repeat the place. It does not send a skeleton, a region
+mask, a seed, or an IPAdapter weight. The
+regions toggle is hidden and the payload stores `regions: false`. Dragged
+joints stay on the staging canvas and are not copied into the brief. Listed
+portraits are the faces. The session that claimed the job downloads them
+with `python -m src.handoff references`, which shrinks each one and prints
+at most five files so a sixth is not rejected. Any further faces share the
+last file. A human, an elf, and a tiefling each keep their own file when
+there is room, so one is not drawn as the other. It passes every printed
+file, including sex, and does not draw
+without those files when any were printed. A file does not change
+species or height. A short species is a short adult, and a human's ears stay
+round. Someone who addresses the group faces them. The image prompt
+is not sent. Species and lineage are read from Drupal when the job
+is claimed, so a stale console copy cannot rename them. Skin and hair
+in the prompt are sampled from that portrait. Each portrait
+file is that person's head, with the name printed on it, so a
+creature that stood beside them is not copied into the scene. The
+prompt's negative bans a subtitle, a title, and a caption. A line
+about lingering behind is rewritten so that person stays in the group. Review
+says whose portraits were the faces, or that
+the picture was drawn from the character record when no portrait was listed.
+
+`complete --image-file` stores the PNG through `storeHandoffImage` (media,
+not attached) and completes the job in the same result shape a local render
+uses. Accept and discard stay on `resolveAiJob`. With the switch off, the
+ComfyUI processors render as before.
+
 #### Results are reviewed, never auto-applied
 
 A queued job can finish while you are on another screen, so it does not write
@@ -625,16 +685,32 @@ story page is a queued wizard, not a fake timeout. Stories are too large for one
 prompt, so the work is two jobs:
 
 1. `dnd_story_events` posts the body to sidecar `/story/events`, which chunks
-   it and returns selectable moments. The operator picks one.
+   it and returns selectable moments. With **Render with `<agent>`** on,
+   this step is handed to that agent. With `AGENT_IMAGE_CLI` set, the
+   console starts a hidden session on `AGENT_EVENTS_MODEL` and does not
+   open Cursor. Otherwise it opens the events link when one is set, and
+   the image link otherwise. The agent skims the story and returns a
+   short list. With that switch off and **Write with `<agent>`** on,
+   the console starts the hidden story session instead. The operator
+   picks one. A later Generate image reuses moments already found for
+   that story instead of extracting them again.
 
    Returning nothing is an empty result, never a failure. The wizard then
    offers the story's own paragraphs, plus a free-text box, so which moment
    gets drawn is always the operator's call and not the model's. The same
    passage picker is reachable from the proposal list at any time.
 2. `dnd_story_illustration` posts that excerpt plus the checked cast to
-   `/story/scene`. ComfyUI renders 768x512 DreamShaper with at most two
-   IPAdapter leads, then staggered ReActor swaps. The PNG is stored pending
-   review; **Accept** appends it to `field_illustrations`. Click the review
+   `/story/scene`. People named in the passage start ticked; the rest of
+   the story's cast stays unticked. With **Render with `<agent>`** on, the
+   brief tells the agent to look each named place up in that campaign's
+   lore and to follow the excerpt for who is walking, who approaches, and
+   who looks at whom. ComfyUI renders 768x512 DreamShaper with at most two
+   IPAdapter leads, then staggered ReActor swaps. With **Render with
+   `<agent>`** on, this step does not call ComfyUI: the wizard queues one
+   picture from the brief, hides the regions toggle, and describes the
+   staging in words. Dragged joints stay on the canvas and are not sent.
+   Either way the PNG is stored pending review; **Accept** appends it to
+   `field_illustrations`. Click the review
    preview to open it in `ImageLightbox`: scroll or double-click zooms (up
    to 8x, about the cursor), dragging anywhere pans, `0` resets. Zoomed, a
    backdrop click does not close it - Escape or the Close button does. It is
@@ -672,7 +748,11 @@ decides what they are doing and where:
 - **Setting** and **Mood** are single selects over
   `SETTING_OPTIONS` / `MOOD_OPTIONS`. These mirror `src/story_images/staging.py`
   and `tests/story_images/test_staging.py` fails if the two drift apart, so add
-  a setting in the Python table first.
+  a setting in the Python table first. **Time** is a separate select
+  (`TIME_OPTIONS`): dawn through night, or from the story. An events result
+  can fill it when the skim noticed the hour. **Gaze**, per person, is
+  where the eyes go. "Past the others" is not eye contact, and it is
+  independent of which way the body is turned.
 The **staging canvas** above the cast list is the pre-render skeleton.
 **Click a figure and use the arrow keys**: left and right move across the
 frame, up moves further back, down brings them towards the camera, and Shift
@@ -787,8 +867,12 @@ Two files load, root first:
    `GATSBY_AI_MODELS`, `GATSBY_AI_BASE_URL`, `GATSBY_AI_TEMPERATURE`,
    `GATSBY_AI_MAX_TOKENS`, `GATSBY_RAG_WIKI_URL`, `GATSBY_RAG_RULES_URL`,
    and optionally `GATSBY_AGENT_HANDOFF=true` with `GATSBY_AGENT_NAME`,
-   `GATSBY_AGENT_COMMAND` and `GATSBY_AGENT_OPEN_URL` to offer the agent
-   hand-off switch on this machine.
+   `GATSBY_AGENT_COMMAND` and `GATSBY_AGENT_OPEN_URL` to offer the story
+   hand-off switch on this machine. `GATSBY_AGENT_IMAGE_HANDOFF=true` with
+   `GATSBY_AGENT_IMAGE_NAME`, `GATSBY_AGENT_IMAGE_COMMAND` and
+   `GATSBY_AGENT_IMAGE_OPEN_URL` offers the separate **Render with** switch
+   for portraits and scenes. `GATSBY_AGENT_EVENTS_OPEN_URL` is the open
+   link for finding events when that step should use a different window.
 
 **Critical rule:** only variables prefixed `GATSBY_` are exposed to browser-side
 code. Non-prefixed values are available only at build time and inside serverless

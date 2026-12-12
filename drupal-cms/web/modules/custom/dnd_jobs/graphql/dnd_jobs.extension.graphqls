@@ -50,6 +50,18 @@ type AiJob {
 }
 
 """
+An image stored for a handed-off portrait or scene, not yet attached.
+"""
+type HandoffStoredImage {
+  "UUID of the media entity in the library."
+  mediaId: String!
+  "Absolute URL of the stored file, or null when it cannot be resolved."
+  imageUrl: String
+  "Alt text stored with the image."
+  alt: String!
+}
+
+"""
 The outcome of clearing the activity log.
 """
 type AiJobClearResult {
@@ -154,6 +166,19 @@ extend type Mutation {
     "Summary shown in the activity bar."
     message: String
   ): AiJob
+
+  """
+  Store a PNG for a claimed portrait or scene hand-off, without attaching it.
+  The console still reviews the job; accepting is what points the content at
+  this media. Only a processing hand-off of type dnd_portrait or
+  dnd_story_illustration is accepted, and the bytes must be a PNG.
+  """
+  storeHandoffImage(
+    "The id of the claimed hand-off job."
+    id: String!
+    "The PNG, base64-encoded."
+    imageBase64: String!
+  ): HandoffStoredImage
 
   """
   Fail a claimed hand-off job, with the reason shown in the activity bar. The

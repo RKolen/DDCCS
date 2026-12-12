@@ -18,6 +18,7 @@ import { drupalAdminUrl } from '../../../utils/drupalLinks';
 import { Icon, Spinner } from '../atoms';
 import { ImageLightbox } from '../../atoms/ImageLightbox';
 import { CharacterRelationsTab } from '../CharacterRelationsTab';
+import { IMAGE_AGENT_NAME, useImageRunner } from '../../../utils/handoff';
 import {
   buildPortraitProfile,
   usePortraitReview,
@@ -36,6 +37,7 @@ export function CharacterDetailScreen({ ctx, setCtx }: ScreenProps): React.React
   const [lightboxOpen, setLightboxOpen] = React.useState(false);
   // The queue-then-confirm cycle. Nothing here writes field_image until accept.
   const review = usePortraitReview(typeof ctx.reviewJobId === 'string' ? ctx.reviewJobId : undefined);
+  const [imageRunner] = useImageRunner();
   const allInType = isNpc ? npcCharacters(data) : playerCharacters(data);
   // PCs: filter by the campaign's currentPartyIds.
   // NPCs: show all (their campaign link isn't via currentParty).
@@ -73,6 +75,7 @@ export function CharacterDetailScreen({ ctx, setCtx }: ScreenProps): React.React
     if (char == null) return;
     await review.generate(`Portrait: ${char.title}`, {
       characterId: char.id,
+      name:        char.title,
       profile:     buildPortraitProfile(char),
       positive:    char.imagePrompt ?? null,
       width:       DEFAULT_PORTRAIT_WIDTH,
@@ -226,9 +229,9 @@ export function CharacterDetailScreen({ ctx, setCtx }: ScreenProps): React.React
             )}
             {review.running && (
               <p style={{ margin: '10px 0 0', fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-dim)', fontStyle: 'italic' }}>
-                Rendering a portrait with ComfyUI — this can take a few minutes on
-                CPU. You can leave this screen; the activity drawer links back here
-                to accept the result.
+                {imageRunner === 'agent'
+                  ? `Waiting for ${IMAGE_AGENT_NAME} to draw the portrait. You can leave this screen; the activity drawer links back here to accept the result.`
+                  : 'Rendering a portrait with ComfyUI. This can take a few minutes on CPU. You can leave this screen; the activity drawer links back here to accept the result.'}
               </p>
             )}
 

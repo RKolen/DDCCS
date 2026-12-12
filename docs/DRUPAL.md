@@ -656,15 +656,20 @@ hand-off is retried on the local models.
 Nothing in Drupal processes `dnd_handoff`. Its processor is `daemon`, Advanced
 Queue's cron only runs `cron` queues, and the host loop names `dnd_ai` only, so
 a hand-off job never reaches its PHP job type. An agent CLI on the operator's
-machine (tested with Claude Code) takes the processor's place through these
-mutations, each conditional on the row's state so two sessions cannot both act
-on one job:
+machine (tested with Claude Code for stories) takes the processor's place
+through these mutations, each conditional on the row's state so two sessions
+cannot both act on one job:
 
 - `claimHandoffJob(id)` - a `queued` hand-off job becomes `processing`, with the
   queue's `lease_time` (14400s: an interactive session, not a model call).
 - `completeHandoffJob(id, result, message)` - stores `result` (a JSON object in
   the job type's own result shape) where `storeResult()` would, and sets
   `success`. Only a claimed job can be completed.
+- `storeHandoffImage(id, imageBase64)` - stores a PNG for a claimed
+  `dnd_portrait` or `dnd_story_illustration` hand-off as media, without
+  attaching it. Returns `mediaId`, `imageUrl` and `alt` (`HandoffStoredImage`).
+  The agent then calls `completeHandoffJob` with those ids in the job type's
+  result shape. Accepting still goes through `resolveAiJob`.
 - `failHandoffJob(id, reason)` - sets `failure` with the reason.
 - `reviseHandoffJob(id, text, message)` - "Ask for changes": replaces
   `result.text` of a `success` hand-off job whose result is still
@@ -678,8 +683,9 @@ mid-call, and requeueing it behind their back would let a second session claim
 work still in hand.
 
 The agent side is `src/handoff/` (Python), the agent-neutral
-`docs/HANDOFF_WORKER.md`, and the Claude Code skill
-`.claude/skills/ddccs-inbox/`; see `docs/ARCHITECTURE.md`.
+`docs/HANDOFF_WORKER.md`, the Claude Code skill
+`.claude/skills/ddccs-inbox/`, and `.claude/skills/ddccs-image/` for portrait
+and scene jobs; see `docs/ARCHITECTURE.md`.
 
 #### Stall recovery
 

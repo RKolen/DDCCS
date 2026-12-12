@@ -1,5 +1,9 @@
 import type { GatsbyFunctionRequest, GatsbyFunctionResponse } from 'gatsby';
-import { canRunAgent, readAgentRun, startAgentRevision, startAgentRun } from '../utils/agentRun';
+import {
+  canRunAgent, canRunImageAgent, readAgentRun,
+  startAgentRevision, startAgentRun, startImageAgentRun,
+} from '../utils/agentRun';
+import type { ImageRunRole } from '../utils/agentRun';
 
 /**
  * Start, or follow, a hidden agent session on a hand-off job.
@@ -41,15 +45,38 @@ export default function handler(req: GatsbyFunctionRequest, res: GatsbyFunctionR
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
-  const body = (req.body ?? {}) as { jobId?: unknown; notes?: unknown };
+  const body = (req.body ?? {}) as { jobId?: unknown; notes?: unknown; imageRole?: unknown };
   const jobId = String(body.jobId ?? '');
   if (!JOB_ID.test(jobId)) {
     res.status(400).json({ error: 'jobId must be a job id' });
     return;
   }
+  const imageRole: ImageRunRole | null = body.imageRole === 'events' || body.imageRole === 'picture'
+    ? body.imageRole
+    : null;
+  if (body.imageRole !== undefined && imageRole === null) {
+    res.status(400).json({ error: 'imageRole must be events or picture' });
+    return;
+  }
   const notes = typeof body.notes === 'string' ? body.notes.trim() : null;
   if (body.notes !== undefined && (notes === null || notes === '' || notes.length > MAX_NOTES)) {
     res.status(400).json({ error: `notes must be text of 1 to ${MAX_NOTES} characters` });
+    return;
+  }
+  if (imageRole !== null) {
+    if (!canRunImageAgent()) {
+      res.status(503).json({
+        error: 'Set AGENT_IMAGE_CLI and AGENT_IMAGE_CLI_PATH to start a hidden image session.',
+      });
+      return;
+    }
+    try {
+      startImageAgentRun(jobId, imageRole);
+    } catch (err) {
+      res.status(409).json({ error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    res.status(200).json({ started: true });
     return;
   }
   if (!canRunAgent()) {

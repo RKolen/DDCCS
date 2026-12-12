@@ -12,18 +12,46 @@ export interface StoryImageRosterPerson {
   portraitUrl: string;
   appearance: string;
   isNpc: boolean;
+  /** Empty when the record does not name one. */
+  species: string;
+  lineage: string;
+  /** Empty when the record does not name one. From the character field, not the image prompt. */
+  gender: string;
+  characterClass: string;
+}
+
+/**
+ * Roster ids whose names appear in a passage.
+ *
+ * The story's present list is everyone in the session, which is wider than
+ * one moment. A name has to show up as a word in the text before that person
+ * starts ticked. Short fragments are ignored so a two-letter name does not
+ * match inside another word.
+ *
+ * @param roster The people the wizard can put in the shot.
+ * @param passage The moment's title, line, and excerpt.
+ * @returns Character ids named in the passage, in roster order.
+ */
+export function idsNamedInText(roster: readonly StoryImageRosterPerson[], passage: string): string[] {
+  const haystack = ` ${passage.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
+  return roster.filter(person => {
+    const parts = person.name.toLowerCase().split(/[^a-z0-9]+/).filter(part => part.length >= 3);
+    return parts.some(part => haystack.includes(` ${part} `));
+  }).map(person => person.characterId);
 }
 
 export interface StoryEventChoice {
   title: string;
   oneLine: string;
   excerpt: string;
+  /** A known hour, or empty when the story never establishes one. */
+  time: string;
 }
 
 export interface StoryEventsJobResult {
   storyId: string;
   title?: string;
-  events: Array<{ title: string; one_line?: string; excerpt?: string }>;
+  events: Array<{ title: string; one_line?: string; excerpt?: string; time?: string }>;
   review?: string;
 }
 
@@ -38,6 +66,10 @@ export interface StoryIllustrationJobResult {
   leadFaces?: string[];
   swappedFaces?: string[];
   regions?: boolean;
+  /** Set when an agent drew the picture instead of ComfyUI. */
+  generator?: string;
+  /** Portraits handed to the agent as references. */
+  referenceNames?: string[];
   review: string;
 }
 
@@ -109,19 +141,23 @@ export function appearanceFromCharacter(person: {
   imagePrompt?: string | null;
 }): string {
   // The stored image prompt is what someone wrote down on purpose, so it
-  // outranks lineage and class - it is the only place details like
-  // spectacles or a scar are ever recorded. Gender still leads it: a
-  // portrait description need not mention one, and a captioned male elf
-  // whose tags said only "wood elf, long flowing black hair" came back a
-  // woman. The stored text is trimmed to leave room for that word.
+  // outranks class. It is the only place details like spectacles or a scar
+  // are recorded. Gender, species and lineage still lead when the caption
+  // omits them: a caption that never said "male" came back a woman, and a
+  // height only exists if the species word is still there.
   const stored = person.imagePrompt?.trim();
   if (stored) {
-    const gender = person.gender?.trim();
-    if (!gender || mentionsGender(stored)) {
-      return clipTags(stored, MAX_APPEARANCE_CHARS);
-    }
-    const lead = `${gender}, `;
-    return lead + clipTags(stored, MAX_APPEARANCE_CHARS - lead.length);
+    const lower = stored.toLowerCase();
+    const gender = person.gender?.trim() ?? '';
+    const leadBits = [
+      gender !== '' && !mentionsGender(stored) ? gender : '',
+      ...[person.lineage, person.species]
+        .map(word => word?.trim() ?? '')
+        .filter(word => word !== '' && !lower.includes(word.toLowerCase())),
+    ].filter(Boolean);
+    if (leadBits.length === 0) return clipTags(stored, MAX_APPEARANCE_CHARS);
+    const lead = `${leadBits.join(', ')}, `;
+    return lead + clipTags(stored, Math.max(0, MAX_APPEARANCE_CHARS - lead.length));
   }
   // Gender leads. Left unsaid, the renderer picks one from its own bias and
   // returned a party of six women from a roster of three and three.
@@ -154,6 +190,10 @@ export function rosterPersonFromCharacter(person: {
     portraitUrl: person.imageUrl ?? '',
     appearance: appearanceFromCharacter(person),
     isNpc: person.isNpc ?? person.characterType === false,
+    species: person.species?.trim() ?? '',
+    lineage: person.lineage?.trim() ?? '',
+    gender: person.gender?.trim() ?? '',
+    characterClass: person.characterClass?.trim() ?? '',
   };
 }
 
@@ -186,12 +226,15 @@ export function toRosterPayload(
  * @param people Roster members left in the shot.
  * @param likeness Character ids whose portraits should drive likeness.
  * @param actions Per-character action text, keyed by character id.
+ * @param gazes Per-character gaze, keyed by character id. A value from
+ *   `GAZE_OPTIONS`. Empty leaves the excerpt to decide.
  * @returns Payload rows.
  */
 export function toPeoplePayload(
   people: StoryImageRosterPerson[],
   likeness: Set<string>,
   actions: ReadonlyMap<string, string> = new Map(),
+  gazes: ReadonlyMap<string, string> = new Map(),
 ): Array<Record<string, unknown>> {
   return people.map(person => ({
     name: person.name,
@@ -199,6 +242,11 @@ export function toPeoplePayload(
     portrait_url: person.portraitUrl,
     appearance: person.appearance,
     action: (actions.get(person.characterId) ?? '').trim(),
+    gaze: (gazes.get(person.characterId) ?? '').trim(),
+    species: person.species,
+    lineage: person.lineage,
+    gender: person.gender,
+    character_class: person.characterClass,
     is_npc: person.isNpc,
     known: person.characterId !== '',
     use_likeness: likeness.has(person.characterId) && person.portraitUrl !== '',
@@ -218,6 +266,7 @@ export function eventsFromResult(result: StoryEventsJobResult | null): StoryEven
       title: event.title?.trim() ?? '',
       oneLine: (event.one_line ?? '').trim(),
       excerpt: (event.excerpt ?? '').trim(),
+      time: knownTime(event.time),
     }))
     .filter(event => event.title !== '' && event.excerpt !== '');
 }
@@ -251,6 +300,26 @@ function toProse(html: string): string {
     .split(/\s+/)
     .join(' ')
     .trim();
+}
+
+/** Longest opening copied onto a scene prompt. */
+const MAX_OPENING = 280;
+
+/**
+ * The story's first sentence.
+ *
+ * The place is usually named there, or in the story title, and a later
+ * excerpt often does not repeat it.
+ *
+ * @param body Processed HTML or plain text.
+ * @returns The opening sentence, or empty when the story has no text.
+ */
+export function storyOpening(body: string): string {
+  const prose = toProse(body);
+  if (prose === '') return '';
+  const sentence = prose.split(/(?<=[.!?])\s/)[0] ?? prose;
+  if (sentence.length <= MAX_OPENING) return sentence;
+  return `${sentence.slice(0, MAX_OPENING).trimEnd()}…`;
 }
 
 /**
@@ -344,6 +413,35 @@ export const DEFAULT_ANGLE = 'three_quarter';
 /** Empty means "whatever the shot analysis wrote", which is the old behaviour. */
 export const DEFAULT_SETTING = '';
 export const DEFAULT_MOOD = '';
+
+/**
+ * Hour of the scene. Empty leaves it to the story. Not a mood: tense and
+ * evening are different instructions, and a daylight default is what a
+ * night scene comes back as when neither is said.
+ */
+export const TIME_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '',          label: 'From the story' },
+  { value: 'dawn',      label: 'Dawn' },
+  { value: 'morning',   label: 'Morning' },
+  { value: 'afternoon', label: 'Afternoon' },
+  { value: 'dusk',      label: 'Dusk' },
+  { value: 'evening',   label: 'Evening' },
+  { value: 'night',     label: 'Night' },
+];
+
+/** Empty means the excerpt's hour, when it has one. */
+export const DEFAULT_TIME = '';
+
+/**
+ * A time value the cast step understands, or empty.
+ *
+ * @param value Whatever an events result stored.
+ * @returns A `TIME_OPTIONS` value, or empty.
+ */
+function knownTime(value: string | undefined): string {
+  const time = value?.trim().toLowerCase() ?? '';
+  return TIME_OPTIONS.some(option => option.value === time) ? time : '';
+}
 
 /** How much per-character action text the prompt can carry. */
 export const MAX_ACTION_CHARS = 80;
@@ -458,6 +556,18 @@ export const POSE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
 export const TOWARD_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'right', label: 'To the right' },
   { value: 'left',  label: 'To the left' },
+];
+
+/**
+ * Where one person's eyes go. Separate from facing: a body turned toward
+ * the group can still be looking past them. Empty leaves the excerpt to
+ * decide, and the brief must not invent eye contact.
+ */
+export const GAZE_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '',      label: 'From the story' },
+  { value: 'at',    label: 'At the others' },
+  { value: 'past',  label: 'Past the others' },
+  { value: 'away',  label: 'Away from the others' },
 ];
 
 /** What the renderer assumes when a placement names no direction. */

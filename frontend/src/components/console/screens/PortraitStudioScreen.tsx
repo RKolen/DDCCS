@@ -18,6 +18,8 @@ import { Icon, Spinner } from '../atoms';
 import { useConsoleData, playerCharacters, npcCharacters } from '../ConsoleContext';
 import type { DrupalCharacter } from '../ConsoleContext';
 import { MediaPickerModal } from '../MediaPickerModal';
+import { agentImageReviewLine } from '../../../utils/imageBrief';
+import { useImageRunner } from '../../../utils/handoff';
 import {
   buildPortraitProfile,
   usePortraitReview,
@@ -97,6 +99,8 @@ function StudioPanel({ char, reviewJobId }: StudioPanelProps): React.ReactElemen
   const [pickerOpen, setPickerOpen] = React.useState(false);
   // The queue-then-confirm cycle: nothing here touches field_image until accept.
   const review = usePortraitReview(reviewJobId);
+  const [imageRunner] = useImageRunner();
+  const drawnByAgent = imageRunner === 'agent';
 
   /* Reset the form whenever the selected character changes. Review state is
      deliberately untouched: the panel is keyed by character, so a switch
@@ -149,7 +153,9 @@ function StudioPanel({ char, reviewJobId }: StudioPanelProps): React.ReactElemen
   const attachedUrl = review.attachedUrl ?? storedUrl;
   const portraitUrl = review.candidate?.imageUrl ?? attachedUrl;
   const busy = review.running || review.reviewing !== null || promptBusy !== null;
-  const seedShown = review.candidate?.seed ?? usedSeed;
+  const seedShown = review.candidate?.generator === 'agent'
+    ? null
+    : (review.candidate?.seed ?? usedSeed);
 
   /* Fetch the template / enhanced prompt into the editable box. */
   const runPromptEndpoint = async (enhance: boolean): Promise<void> => {
@@ -231,6 +237,7 @@ function StudioPanel({ char, reviewJobId }: StudioPanelProps): React.ReactElemen
     setPromptMsg(null);
     await review.generate(`Portrait: ${char.title}`, {
       characterId: char.id,
+      name:        char.title,
       profile:     buildPortraitProfile(char),
       positive:    prompt.trim() || null,
       negative:    negative.trim() || null,
@@ -331,9 +338,11 @@ function StudioPanel({ char, reviewJobId }: StudioPanelProps): React.ReactElemen
               from the prompt alone. */}
           {review.candidate !== null && (
             <p style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--ink-faint)', margin: '4px 0 0' }}>
-              {review.candidate.usedReference
-                ? 'Likeness matched to the current portrait.'
-                : 'Rendered from the prompt alone — no likeness reference applied.'}
+              {review.candidate.generator === 'agent'
+                ? agentImageReviewLine(review.candidate.referenceNames)
+                : review.candidate.usedReference
+                  ? 'Likeness matched to the current portrait.'
+                  : 'Rendered from the prompt alone — no likeness reference applied.'}
             </p>
           )}
         </div>
@@ -392,7 +401,7 @@ function StudioPanel({ char, reviewJobId }: StudioPanelProps): React.ReactElemen
             )}
           </div>
 
-          <div>
+          {!drawnByAgent && <div>
             <label style={labelStyle}>Negative prompt <span style={{ textTransform: 'none', letterSpacing: 0, color: 'var(--ink-faint)', fontWeight: 400 }}>— what the render must avoid</span></label>
             <textarea
               rows={2}
@@ -401,9 +410,9 @@ function StudioPanel({ char, reviewJobId }: StudioPanelProps): React.ReactElemen
               placeholder="Leave blank to use the standard negative."
               style={{ ...inputStyle, resize: 'vertical' }}
             />
-          </div>
+          </div>}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14 }}>
+          {!drawnByAgent && <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14 }}>
             <div>
               <label style={labelStyle}>Seed</label>
               <input
@@ -435,7 +444,7 @@ function StudioPanel({ char, reviewJobId }: StudioPanelProps): React.ReactElemen
                 style={inputStyle}
               />
             </div>
-          </div>
+          </div>}
 
           <div>
             <label style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: 7, marginBottom: 6 }}>
@@ -451,6 +460,10 @@ function StudioPanel({ char, reviewJobId }: StudioPanelProps): React.ReactElemen
               <p style={{ fontFamily: 'var(--font-body)', fontStyle: 'italic', fontSize: 12, color: 'var(--ink-faint)', margin: 0 }}>
                 Nothing to match yet — the first render sets the face, and later
                 ones can be held to it.
+              </p>
+            ) : drawnByAgent ? (
+              <p style={{ fontFamily: 'var(--font-body)', fontStyle: 'italic', fontSize: 12, color: 'var(--ink-faint)', margin: 0 }}>
+                The current portrait is passed as a reference. It is a hint, not a locked face.
               </p>
             ) : (
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -472,9 +485,9 @@ function StudioPanel({ char, reviewJobId }: StudioPanelProps): React.ReactElemen
           </div>
 
           <p style={{ fontFamily: 'var(--font-body)', fontStyle: 'italic', fontSize: 12, color: 'var(--ink-faint)', margin: 0 }}>
-            Portraits generate on the local ComfyUI (SD 1.5-class); 512×768 suits
-            it best. CPU generation takes a few minutes. The render comes back for
-            you to accept — nothing replaces the current portrait until you do.
+            {drawnByAgent
+              ? 'This portrait is drawn by the image agent, then comes back here for you to accept. Nothing replaces the current portrait until you do.'
+              : 'Portraits generate on the local ComfyUI (SD 1.5-class); 512×768 suits it best. CPU generation takes a few minutes. The render comes back for you to accept — nothing replaces the current portrait until you do.'}
           </p>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, paddingTop: 2 }}>

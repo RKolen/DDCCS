@@ -5,6 +5,10 @@ import {
   useJobPolling, JOB_TYPES,
   type AiJob, type JobReview,
 } from './aiJobs';
+import {
+  IMAGE_AGENT_NAME, IMAGE_HANDOFF_CAN_RUN, imageHandoffCommand, openImageHandoff,
+  startImageHandoffRun, useHandoffRunProgress, useImageRunner,
+} from './handoff';
 
 /**
  * Shared helpers for driving the ComfyUI portrait pipeline from the console.
@@ -51,6 +55,10 @@ export interface PortraitJobResult {
    * not to promise a likeness the picture does not have.
    */
   usedReference?: boolean;
+  /** Set when an agent drew the picture instead of ComfyUI. */
+  generator?:  string;
+  /** Portraits handed to the agent as references. Empty when there were none. */
+  referenceNames?: string[];
   review:      JobReview;
 }
 
@@ -72,6 +80,7 @@ export function buildPortraitProfile(char: DrupalCharacter): Record<string, unkn
   const profile: Record<string, unknown> = {};
   if (char.species) profile.species = char.species;
   if (char.lineage) profile.lineage = char.lineage;
+  if (char.gender) profile.gender = char.gender;
   if (char.characterClass) profile.character_class = char.characterClass;
   if (char.pronouns) profile.pronouns = char.pronouns;
   if (char.background) profile.background = char.background;
@@ -90,6 +99,10 @@ export interface PortraitCandidate {
   seed:     number | null;
   /** True when the previous portrait's likeness was carried into this render. */
   usedReference: boolean;
+  /** `agent` when an agent drew it. Absent for a ComfyUI render. */
+  generator?: string;
+  /** Portraits handed over as references, when an agent drew it. */
+  referenceNames: string[];
 }
 
 /** What `usePortraitReview` hands a screen. */
@@ -131,6 +144,7 @@ export interface PortraitReview {
  * @returns The review state and the actions that move it along.
  */
 export function usePortraitReview(reviewJobId?: string | null): PortraitReview {
+  const [imageRunner] = useImageRunner();
   const [jobId, setJobId] = React.useState<string | null>(null);
   const [running, setRunning] = React.useState(false);
   const [candidate, setCandidate] = React.useState<PortraitCandidate | null>(null);
@@ -157,6 +171,10 @@ export function usePortraitReview(reviewJobId?: string | null): PortraitReview {
         imageUrl:      result.imageUrl,
         seed:          result.seed,
         usedReference: result.usedReference === true,
+        generator:     result.generator === 'agent' ? 'agent' : undefined,
+        referenceNames: Array.isArray(result.referenceNames)
+          ? result.referenceNames.filter((name): name is string => typeof name === 'string')
+          : [],
       });
       return;
     }
@@ -204,13 +222,23 @@ export function usePortraitReview(reviewJobId?: string | null): PortraitReview {
     setNotice(null);
     setCandidate(null);
     try {
-      const job = await enqueueJob(JOB_TYPES.portrait, label, payload);
+      const request = imageRunner === 'agent'
+        ? { ...payload, positive: null, negative: null }
+        : payload;
+      const job = await enqueueJob(JOB_TYPES.portrait, label, request, imageRunner);
+      if (job.runner === 'agent' && IMAGE_HANDOFF_CAN_RUN) {
+        await startImageHandoffRun(job.id, 'picture');
+        setNotice(`Drawing with ${IMAGE_AGENT_NAME}.`);
+      } else if (job.runner === 'agent') {
+        openImageHandoff(job.id);
+        setNotice(`Handed to ${IMAGE_AGENT_NAME}. ${imageHandoffCommand(job.id)}`);
+      }
       setJobId(job.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not queue the portrait.');
       setRunning(false);
     }
-  }, []);
+  }, [imageRunner]);
 
   const review = React.useCallback(async (accepted: boolean): Promise<void> => {
     if (candidate === null) return;
@@ -249,6 +277,16 @@ export function usePortraitReview(reviewJobId?: string | null): PortraitReview {
     setError(null);
     setNotice(null);
   }, []);
+
+  const pictureRun = useHandoffRunProgress(running && IMAGE_HANDOFF_CAN_RUN ? jobId : null);
+  React.useEffect(() => {
+    if (!running || pictureRun == null || !pictureRun.started || pictureRun.running) return;
+    if (pictureRun.exitCode === null || pictureRun.exitCode === 0) return;
+    const problem = [...pictureRun.events].reverse().find(event => event.problem);
+    setError(problem?.text ?? 'The drawing session ended before it sent a picture back.');
+    setRunning(false);
+    setJobId(null);
+  }, [running, pictureRun]);
 
   return { running, candidate, reviewing, attachedUrl, error, notice, generate, accept, discard, reset };
 }

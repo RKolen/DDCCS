@@ -13,7 +13,10 @@
 
 import * as React from 'react';
 import type { ScreenProps } from '../ScreenRouter';
-import { AGENT_NAME, HANDOFF_AVAILABLE, useRunner } from '../../../utils/handoff';
+import {
+  AGENT_NAME, HANDOFF_AVAILABLE, IMAGE_AGENT_NAME, IMAGE_HANDOFF_AVAILABLE,
+  useImageRunner, useRunner,
+} from '../../../utils/handoff';
 
 /* ── Env var defaults ── */
 const envAiModel = process.env.GATSBY_AI_MODEL ?? '';
@@ -78,6 +81,29 @@ function HandoffToggleRow(): React.ReactElement {
   );
 }
 
+/**
+ * The "Render with <agent>" switch.
+ *
+ * On, new portrait and scene jobs are handed off instead of ComfyUI. Only
+ * rendered where GATSBY_AGENT_IMAGE_HANDOFF=true. Defaults to local.
+ */
+function ImageHandoffToggleRow(): React.ReactElement {
+  const [runner, setRunner] = useImageRunner();
+  return (
+    <label className="form-row toggle-row">
+      <span>Render with {IMAGE_AGENT_NAME}</span>
+      <Toggle
+        on={runner === 'agent'}
+        onChange={on => { setRunner(on ? 'agent' : 'local'); }}
+      />
+      <small>
+        Hands portraits and scenes to {IMAGE_AGENT_NAME}. The console opens it with the
+        command ready when it can. Off, ComfyUI renders them.
+      </small>
+    </label>
+  );
+}
+
 /* ── Config panes ── */
 
 function EnvNote({ variable }: { variable: string }): React.ReactElement {
@@ -90,6 +116,7 @@ function EnvNote({ variable }: { variable: string }): React.ReactElement {
 
 function CurrentConfigPane(): React.ReactElement {
   const [runner] = useRunner();
+  const [imageRunner] = useImageRunner();
   const missing = (v: string): React.ReactElement => (
     <em style={{ color: 'var(--ink-faint)' }}>(not set)</em>
   );
@@ -113,6 +140,12 @@ function CurrentConfigPane(): React.ReactElement {
             <>
               <dt>Stories run on</dt>
               <dd>{runner === 'agent' ? `${AGENT_NAME} (hand-off)` : 'Local models'}</dd>
+            </>
+          )}
+          {IMAGE_HANDOFF_AVAILABLE && (
+            <>
+              <dt>Images render on</dt>
+              <dd>{imageRunner === 'agent' ? `${IMAGE_AGENT_NAME} (hand-off)` : 'ComfyUI'}</dd>
             </>
           )}
         </dl>
@@ -192,6 +225,7 @@ function AIConfigPane(): React.ReactElement {
           <Toggle defaultOn={true} />
         </label>
         {HANDOFF_AVAILABLE && <HandoffToggleRow />}
+        {IMAGE_HANDOFF_AVAILABLE && <ImageHandoffToggleRow />}
       </div>
     </div>
   );

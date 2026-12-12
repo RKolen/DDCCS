@@ -26,6 +26,8 @@ interface CharacterRef {
   image: CharacterImage | null;
   imagePrompt: string | null;
   gender: string | null;
+  species: { name: string } | null;
+  lineage: { name: string } | null;
 }
 
 interface StoryNode {
@@ -203,6 +205,8 @@ const StoryPage: React.FC<PageProps<StoryData, StoryPageContext>> = ({ data, loc
       imageUrl: c.image?.mediaImage?.url ?? '',
       imagePrompt: c.imagePrompt,
       gender: c.gender,
+      species: c.species?.name ?? null,
+      lineage: c.lineage?.name ?? null,
       isNpc: false,
     }));
   // Prefer value (plain_text) but run through toNarrationText so HTML bodies
@@ -321,6 +325,8 @@ export const query = graphql`
                   title
                   imagePrompt
                   gender
+                  species { ... on Drupal_TermSpecies { name } }
+                  lineage { ... on Drupal_TermLineage { name } }
                   image {
                     ... on Drupal_MediaImage {
                       mediaImage { url alt }

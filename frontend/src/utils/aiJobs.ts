@@ -56,6 +56,8 @@ export interface AiJob {
   state:     JobState;
   label:     string;
   message:   string | null;
+  /** JSON-encoded request payload, without the label or any result. */
+  request?:  string | null;
   /** JSON-encoded, job-type-specific result; use `jobResult` to read it. */
   result:    string | null;
   /**

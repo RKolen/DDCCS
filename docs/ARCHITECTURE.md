@@ -360,15 +360,72 @@ Four properties make this safe to have in the codebase:
   clearing, and `requeueAiJob(runner: local)` - "retry locally" - all work
   unchanged.
 
-Story generation (Add new story, Combat to narrative) is wired through it,
-one session per job, several in parallel when several are handed off. The
-rest of the design (other job types, one session per character, and
-per-character knowledge) is planned. Pieces: `src/handoff/`,
-`frontend/src/api/handoff-prompt.ts`, `frontend/src/api/handoff-run.ts`,
-`frontend/src/utils/agentRun.ts`, `frontend/src/utils/handoff.ts`,
-`docs/HANDOFF_WORKER.md`,
-`.claude/skills/ddccs-inbox/`, and the `dnd_handoff` queue in `dnd_jobs` (see
-`docs/DRUPAL.md`).
+Story generation (Add new story, Combat to narrative) uses the switch
+above, one session per job, several in parallel when several are handed off.
+
+Portraits and scene illustrations have a second switch, **Render with
+`<agent>`**. It exists only where `GATSBY_AGENT_IMAGE_HANDOFF=true` is set,
+defaults to local, and is remembered on its own (`ddccs.imageRunner`), so it
+does not move with the story switch. On, the portrait studio and the story
+image wizard enqueue `dnd_portrait` or `dnd_story_illustration` with
+`runner: "agent"`. When `AGENT_IMAGE_CLI` is set, the console does not
+open Cursor: it starts one hidden session the way a story starts Claude,
+with no window. Scene pick uses `AGENT_EVENTS_MODEL` and a portrait or
+scene uses `AGENT_IMAGE_MODEL`, each a Cursor CLI model id. A bracket
+form such as `grok-4.7[effort=high,fast=false]` is rewritten to
+`grok-4.7-high` before the session starts. The session's workspace is
+the DDCCS checkout, not whichever project is open in the editor. With no image
+CLI, it opens `GATSBY_AGENT_IMAGE_OPEN_URL` and the operator sends the
+prefilled chat. The name and command stay in that machine's env.
+
+Finding events follows the image switch. With **Render with `<agent>`**
+on, the wizard queues `dnd_story_events` and starts the same hidden
+session when `AGENT_IMAGE_CLI` is set, using `AGENT_EVENTS_MODEL`. With
+no image CLI it opens `GATSBY_AGENT_EVENTS_OPEN_URL` when that is set, so
+scene pick can land in a different window from the one that draws. With
+no events link it opens the image link. The agent skims the story and
+returns a short list.
+With that switch off and **Write with `<agent>`** on, finding events is
+the hidden story session. The local extractor runs when both are off.
+
+The brief (`frontend/src/utils/imageBrief.ts`) is prose. It does not send a
+pose skeleton, a region mask, a seed, or an IPAdapter weight. Where the
+operator staged people, placement, pose name and facing become sentences.
+A scene names its campaign so the agent can look each place up before
+drawing. The story title and its opening name the place when the excerpt
+does not. The excerpt's action and sightlines win over a stock landscape
+or a posed group. Listed species keep their heights as short adults,
+not children, and a human's ears stay round. The image prompt is
+not sent. Species and lineage are read from Drupal when the job is
+claimed, so a stale console copy cannot rename them. Skin and hair
+in the prompt are sampled from that portrait. Each portrait
+file is that person's head, with the name printed on it, so a
+creature that stood beside them is not copied into the scene. The
+prompt's negative bans a subtitle, a title, and a caption. A line
+about lingering behind is rewritten so that person stays in the
+group. The hour
+comes from the story or the Time select. Someone who addresses the
+group faces them. A gaze of "past the others" looks beyond the group.
+Only people named in the passage start ticked.
+`python -m src.handoff references <id>` is run by the session that claimed
+the job. It shrinks each portrait and prints at most five files, packing
+any further faces into the last one. A human, an elf, and a tiefling
+each keep their own file when there is room, because the image tool rejects a
+sixth file. The session passes every printed file as that person's face,
+including their sex, and does not draw without those files when any were
+printed. A file does not change species or height.
+`storeHandoffImage` stores the PNG as media without attaching it, then
+`complete --image-file` saves the same result shape a local render uses.
+The ComfyUI
+job processors are unchanged and still render when the switch is off.
+
+One session per character, and per-character knowledge, are still planned.
+Pieces: `src/handoff/`, `frontend/src/api/handoff-prompt.ts`,
+`frontend/src/api/handoff-run.ts`, `frontend/src/utils/agentRun.ts`,
+`frontend/src/utils/handoff.ts`, `frontend/src/utils/imageBrief.ts`,
+`docs/HANDOFF_WORKER.md`, `.claude/skills/ddccs-inbox/`,
+`.claude/skills/ddccs-image/`, `storeHandoffImage` in `dnd_jobs`, and the
+`dnd_handoff` queue (see `docs/DRUPAL.md`).
 
 ### Engine to Drupal — `drupal_sync`
 

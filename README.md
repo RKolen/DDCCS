@@ -158,8 +158,9 @@ changes.
 
 Both runners share one job system: the same queue entity, payload, result
 shape, and review flow, and a failed hand-off can be retried on the local
-models with one click. Story generation is wired through it today; see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (channel 5).
+models with one click. Story generation is wired through it, and portraits
+and scene illustrations can be handed to an image-capable agent on a machine
+that sets that up. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (channel 5).
 
 ### What it looks like
 

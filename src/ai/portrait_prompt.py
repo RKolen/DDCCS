@@ -10,7 +10,8 @@ _BASE_STYLE = (
 )
 _NEGATIVE = (
     "lowres, blurry, deformed, extra limbs, bad anatomy, watermark, text, "
-    "signature, multiple people, out of frame"
+    "subtitle, title, caption, caption bar, lettering, signature, "
+    "multiple people, out of frame"
 )
 
 _TAG_RE = re.compile(r"<[^>]+>")

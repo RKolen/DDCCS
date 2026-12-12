@@ -601,14 +601,17 @@ python -m src.fgu beat-sheet <chatlog.html> --date YYYY-MM-DD [--fight N] [--par
 The console can hand a job to an agent CLI instead of the local models (the
 "Write with ..." switch, `GATSBY_AGENT_HANDOFF=true`). The job waits on
 Drupal's `dnd_handoff` queue; the agent works it with this CLI, following the
-agent-neutral `docs/HANDOFF_WORKER.md` (in Claude Code, the only agent tested
-so far, the `/ddccs-inbox` skill points at that guide):
+agent-neutral `docs/HANDOFF_WORKER.md` (in Claude Code, the `/ddccs-inbox`
+skill points at that guide; portrait, scene, and event-finding jobs follow
+`.claude/skills/ddccs-image/`):
 
 ```bash
 python -m src.handoff list                    # open hand-off jobs
 python -m src.handoff claim <id>              # claim; prints the prompt as JSON
 python -m src.handoff complete <id> --text-file <path> [--message <text>]
+python -m src.handoff complete <id> --image-file <path> [--message <text>]
 python -m src.handoff revise <id> --text-file <path> [--message <text>]   # rewrite in review
+python -m src.handoff references <id> [--dir <folder>]   # likeness portraits
 python -m src.handoff fail <id> --reason <text>
 python -m src.handoff lore <page> [--campaign <name>] [--query <words> | --all]   # setting lore
 ```
@@ -632,9 +635,19 @@ review.
 `claim` builds the prompt before claiming, so an unreachable console leaves the
 job queued rather than claimed and stranded. The prompt comes from the
 console's `api/handoff-prompt` - the same builder the local runner uses - and
-`complete` stores the job type's own result shape plus the text, so the console
-reviews a hand-off exactly like a local result. Every call raises instead of
-degrading: the agent acts on what these return.
+`complete --text-file` stores the job type's own result shape plus the text.
+`complete --image-file` is the portrait and scene path: it stores the PNG as
+media without attaching it, then completes the job in the same result shape a
+local render uses. `references` downloads the portraits listed on the claim
+into a temp folder (or `--dir`), crops each one to the head so a
+creature beside the person is not sent, prints the person's name
+under the picture, and prints at most five paths. The claim
+prompt names the skin and hair sampled from each portrait, and its
+negative bans a subtitle, a title, and a caption. A sixth person
+shares the last file, left to right with a gap, so the image tool
+receives every face. The console reviews a hand-off exactly like a
+local result. Every call raises instead of degrading: the agent acts on what
+these return.
 
 Run from a shell that `start.sh` / `start.ps1` did not set up, the CLI loads
 the project `.env` itself and, if `MKCERT_CA` is unset, asks `mkcert -CAROOT`
